@@ -27,6 +27,7 @@ typedef enum ThreadState {
     THREAD_FREE,
     THREAD_READY,
     THREAD_SLEEPING,
+    THREAD_WAITING,
     THREAD_EXITED
 } ThreadState;
 
@@ -35,6 +36,7 @@ typedef struct Thread {
     KernelThreadEntry entry;
     void *stack;
     uint32_t wake_tick;
+    struct Thread *wait_next;
     ThreadState state;
 } Thread;
 
@@ -207,6 +209,47 @@ bool scheduler_sleep(uint32_t ticks)
     scheduler_yield();
     irq_restore(flags);
     return true;
+}
+
+bool wait_queue_wait(WaitQueue *queue, bool (*condition)(void *), void *context)
+{
+    uint32_t flags = irq_save();
+    if (!queue || !condition || !active || current == &idle ||
+        !(flags & INTERRUPT_FLAG) || preempt_disabled()) {
+        irq_restore(flags);
+        return false;
+    }
+
+    while (!condition(context)) {
+        /* Keep IRQs masked from the failed check through the switch. A
+           producer can only run after this thread is visible on the queue. */
+        current->state = THREAD_WAITING;
+        if (queue->tail)
+            queue->tail->wait_next = current;
+        else
+            queue->head = current;
+        queue->tail = current;
+        /* Wakeup unlinks the thread. IRETD resumes with IF still clear so
+           the next check can claim the event or enqueue again atomically. */
+        scheduler_yield();
+    }
+    irq_restore(flags);
+    return true;
+}
+
+bool wait_queue_wake_one(WaitQueue *queue)
+{
+    uint32_t flags = irq_save();
+    Thread *thread = queue ? queue->head : NULL;
+    if (thread) {
+        queue->head = thread->wait_next;
+        if (!queue->head)
+            queue->tail = NULL;
+        thread->wait_next = NULL;
+        thread->state = THREAD_READY;
+    }
+    irq_restore(flags);
+    return thread != NULL;
 }
 
 void scheduler_finish_bootstrap(void)

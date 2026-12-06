@@ -1,4 +1,4 @@
-"""Verify context switching and thread lifetime in disposable QEMU guests.
+"""Verify context switching, thread lifetime, and wait queues in disposable QEMU guests.
 
 Run with python tests/scheduler_qemu.py --build cmake-build-tests.
 QEMU/GDB snapshots and logs remain in the build directory.
@@ -52,7 +52,7 @@ def run_case(environment, mode, ram):
         assert result.returncode == 0 and not re.search(r'^.*Error', result.stderr, re.M), result
         deadline = time.monotonic() + 20
         expected_stage = {'cooperative': 1, 'preemptive': 2, 'failure': 3,
-                          'syncsleep': 5, 'lifecycle': 6}[mode]
+                          'syncsleep': 5, 'lifecycle': 6, 'wait': 7}[mode]
         saw_idle = False
         while True:
             time.sleep(0.2)
@@ -121,4 +121,5 @@ if __name__ == '__main__':
         run_case(env, 'preemptive', memory)
         run_case(env, 'syncsleep', memory)
         run_case(env, 'lifecycle', memory)
+        run_case(env, 'wait', memory)
     run_case(env, 'failure', 128)

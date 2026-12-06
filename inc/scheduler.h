@@ -33,6 +33,25 @@ void scheduler_yield(void);
    and normal context outside preemption guards. Returns false on invalid use. */
 bool scheduler_sleep(uint32_t ticks);
 
+struct Thread;
+typedef struct WaitQueue {
+    struct Thread *head;
+    struct Thread *tail;
+} WaitQueue;
+
+/* Zero-initialize before use and keep the queue alive while in use. The
+   condition runs with IRQs masked and may claim ready data before returning
+   true. It must be short and must never yield, block, or enable IRQs. A false
+   result queues the caller and switches away atomically; waking rechecks the
+   condition. Requires active scheduling and normal context with IRQs enabled
+   outside preemption guards. Returns false on invalid use. */
+bool wait_queue_wait(WaitQueue *queue, bool (*condition)(void *), void *context);
+
+/* Make the oldest waiter runnable. Safe in normal context or a maskable IRQ
+   handler. Preserves IF and returns true if a waiter was made runnable.
+   Publish readiness before waking under the same IRQ exclusion. */
+bool wait_queue_wake_one(WaitQueue *queue);
+
 /* Permanently remove the bootstrap context from scheduling and run the other
    threads. Requires active scheduling, enabled IRQs, and no preemption guard. */
 void scheduler_finish_bootstrap(void) __attribute__((noreturn));

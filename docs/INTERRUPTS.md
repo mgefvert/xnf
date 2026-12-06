@@ -92,6 +92,10 @@ gate uses the same frame without acknowledging the PIC. Console output and
 allocation stay out of these handlers. See [threads](THREADS.md) for
 the frame, startup, and execution restrictions.
 
+An IRQ producer can publish readiness and call `wait_queue_wake_one()` with IF
+clear. Waking only makes a thread runnable, so the handler can finish device
+service and PIC acknowledgment before a scheduling decision switches stacks.
+
 The normal demonstration threads each sleep for 100 ticks between characters,
 approximately one second; the integer divisor is not exact. Test builds retain
 a bootstrap loop that prints occasional dots for independent test fixtures.

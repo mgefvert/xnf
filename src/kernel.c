@@ -31,6 +31,9 @@ void timer_handler(void)
     /* Do no printing or allocation here: the IRQ may interrupt those services
        while their normal-context state is only partly updated. */
     ++timer_ticks;
+#ifdef XNF_BUILD_TESTS
+    scheduler_test_wait_tick();
+#endif
 }
 
 static void print_a(void)

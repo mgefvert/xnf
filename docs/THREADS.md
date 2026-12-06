@@ -5,7 +5,8 @@ threads after memory and object initialization. One prints `A` and the other
 prints `B`, each then sleeping for 100 ticks, approximately one second. Output
 order is not guaranteed. Test builds instead retain the bootstrap idle loop so
 host-selected allocator and scheduler fixtures can start from a clean state.
-The scheduler provides preemption, timed sleep, and runtime worker creation.
+The scheduler provides preemption, timed sleep, event waits, and runtime worker
+creation.
 
 ## Startup and lifetime
 
@@ -76,6 +77,32 @@ address space are shared. Floating-point, MMX and SIMD state are not saved;
 thread code must not use them. TSS, privilege transitions, user stacks, and
 per-process address spaces are outside this milestone.
 
+## Wait queues
+
+Zero-initialize a `WaitQueue` and keep it at a stable address while producers
+and consumers can access it. An ordinary thread calls
+`wait_queue_wait(queue, condition, context)` with IRQs enabled, scheduling
+active, and no preemption guard held. Invalid arguments or execution context
+return false.
+
+The condition runs with IRQs masked. It returns true when ready and can claim
+the event before returning, for example by removing one byte from an input
+buffer. Keep the callback short, leave IRQs masked, and avoid yielding or
+blocking. If it returns false, the scheduler queues the current thread and
+switches away with IRQs still masked.
+After a wake, the thread rechecks the condition with IRQs masked. The call
+returns true once the condition succeeds and restores the caller's IF.
+
+Producers publish data before calling `wait_queue_wake_one(queue)`. A thread
+producer masks IRQs across both operations. A maskable IRQ handler already
+runs with IF clear. The wake operation unlinks the oldest waiter and makes
+it runnable for the next scheduling decision. It preserves IF, allocates
+nothing, and returns false for an empty queue. Readiness lives in the
+producer's state, so an event published before a consumer waits is available
+at its first check. Use one queue for consumers of the same readiness
+condition and issue a wake for each newly available item when consumers may
+be blocked.
+
 ## Preemption and shared services
 
 `preempt_disable()` and `preempt_enable()` nest on this one CPU, preserving
@@ -92,8 +119,7 @@ never wait for an interrupted thread's console lock. The object manager drops
 its guard before invoking a destructor. See [MEMORY.md](MEMORY.md),
 [HEAP.md](HEAP.md), [IO.md](IO.md), and [OBJECTS.md](OBJECTS.md).
 Caller-owned containers, object bodies, and multi-call transactions still need
-explicit synchronization or exclusive ownership. SMP and general waiting
-primitives remain future work.
+explicit synchronization or exclusive ownership. SMP remains future work.
 
 ## Validation
 
@@ -109,6 +135,10 @@ the worker table, verify stack unmapping and restoration of physical and virtual
 page counts, and check that idle reclaims the last worker after bootstrap
 retirement. A memory-pressure guest forces the second startup stack allocation
 to fail, verifies rollback and retry, and checks runtime creation under exhaustion.
+Wait-queue guests cover events published before waiting, FIFO wakeup,
+rechecking after a wake with no data, and IRQ0 pending during the condition
+check. The IRQ producer verifies that the waiter was visible when it delivered
+the event.
 Expected test artifacts remain in the build directory.
 
 `python tests/ab_qemu.py --build cmake-build-debug` checks normal A/B startup
