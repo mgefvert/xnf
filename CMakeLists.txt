@@ -41,6 +41,38 @@ set(KERNEL_SECTORS_INCLUDE "${CMAKE_BINARY_DIR}/kernel_sectors.inc")
 set(BOOT_BIN "${CMAKE_BINARY_DIR}/boot.bin")
 set(DISK_IMAGE "${CMAKE_BINARY_DIR}/xnf.img")
 
+# Keep the separately linked image address and its kernel descriptor in sync.
+set(USER_IMAGE_BASE 0x10000000)
+set(USER_HELLO_OBJECT "${CMAKE_BINARY_DIR}/user_hello.obj")
+set(USER_HELLO_LINKED "${CMAKE_BINARY_DIR}/user_hello_linked.exe")
+set(USER_HELLO_BIN "${CMAKE_BINARY_DIR}/user_hello.bin")
+set(BUILTIN_PROGRAM_OBJECT "${CMAKE_BINARY_DIR}/builtin_program.obj")
+
+add_custom_command(
+    OUTPUT "${USER_HELLO_BIN}"
+    BYPRODUCTS "${USER_HELLO_OBJECT}" "${USER_HELLO_LINKED}"
+    COMMAND "${NASM_EXECUTABLE}" -f win32
+        -o "${USER_HELLO_OBJECT}" "${CMAKE_CURRENT_SOURCE_DIR}/user/hello.asm"
+    COMMAND "${KERNEL_LINKER}" -mi386pe --image-base 0 --disable-reloc-section
+        "--defsym=USER_IMAGE_BASE=${USER_IMAGE_BASE}"
+        "-T${CMAKE_CURRENT_SOURCE_DIR}/user/hello.ld"
+        -o "${USER_HELLO_LINKED}" "${USER_HELLO_OBJECT}"
+    COMMAND "${KERNEL_OBJCOPY}" -O binary --only-section=.text
+        "${USER_HELLO_LINKED}" "${USER_HELLO_BIN}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/user/hello.asm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/user/hello.ld"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${BUILTIN_PROGRAM_OBJECT}"
+    COMMAND "${NASM_EXECUTABLE}" -f win32 "-DUSER_IMAGE_BASE=${USER_IMAGE_BASE}"
+        -o "${BUILTIN_PROGRAM_OBJECT}" "${CMAKE_CURRENT_SOURCE_DIR}/asm/builtin_program.asm"
+    DEPENDS "${USER_HELLO_BIN}" "${CMAKE_CURRENT_SOURCE_DIR}/asm/builtin_program.asm"
+    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+    VERBATIM
+)
+
 add_custom_command(
     OUTPUT "${KERNEL_ASM_OBJECT}"
     COMMAND "${NASM_EXECUTABLE}"
@@ -131,6 +163,7 @@ add_custom_command(
         "-T${CMAKE_CURRENT_SOURCE_DIR}/kernel.ld"
         -o "${KERNEL_LINKED_EXE}"
         "${KERNEL_ASM_OBJECT}"
+        "${BUILTIN_PROGRAM_OBJECT}"
         ${KERNEL_C_OBJECTS}
     COMMAND "${KERNEL_OBJCOPY}"
         --change-addresses -0x10000
@@ -139,6 +172,7 @@ add_custom_command(
         "${KERNEL_BIN}"
     DEPENDS
         "${KERNEL_ASM_OBJECT}"
+        "${BUILTIN_PROGRAM_OBJECT}"
         ${KERNEL_C_OBJECTS}
         "${CMAKE_CURRENT_SOURCE_DIR}/kernel.ld"
     VERBATIM

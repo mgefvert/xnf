@@ -1,7 +1,7 @@
 """Build first, then: python tests/vmm_qemu.py --build cmake-build-tests.
 
 Requires GDB (same discovery/--gdb as pmm_qemu.py). Uses real 128/512 MiB
-guests for write tests, and separate guests for four expected page faults.
+guests for kernel and process mapping tests, with separate guests for faults.
 Artifacts stay in the build directory. Never injects fictitious writable RAM.
 """
 import re
@@ -50,7 +50,7 @@ def check_tables(guest):
     directory = struct.unpack('<1024I', guest.read(directory_address, 4096, 'pd'))
     # Only the first 64 PDEs belong to the 256 MiB kernel range. A present PDE
     # is allowed there even when all PTEs under it are still absent.
-    assert directory[64:] == (0,) * 960, 'future user range has present directories'
+    assert directory[64:] == (0,) * 960, 'bootstrap directory contains user mappings'
     for index, pde in enumerate(directory[:64]):
         # 3 = PRESENT|RW; 0x23 additionally permits the CPU's accessed bit.
         assert pde & 0xfff in (3, 0x23), f'bad PDE flags {pde:#x}'
@@ -67,8 +67,9 @@ def check_tables(guest):
                 assert entry & ~0x60 == virtual | 3, f'changed identity mapping {virtual:#x}'
 
 
-def run_case(ram, function='_vmm_test_entry', fault=None, high_fixture=False):
-    name = f'vmm-{ram}m' if fault is None else f'vmm-fault-{fault}'
+def run_case(ram, function='_vmm_test_entry', fault=None, high_fixture=False, name=None):
+    if name is None:
+        name = f'vmm-{ram}m' if fault is None else f'vmm-fault-{fault}'
     if high_fixture:
         name = 'vmm-high-fragmented'
     with socket.socket() as endpoint:
@@ -100,10 +101,15 @@ def run_case(ram, function='_vmm_test_entry', fault=None, high_fixture=False):
             assert result.returncode == 0, result
         else:
             guest.qmp('cont')
-        time.sleep(1)
-        guest.qmp('stop')
-        initial_screen = screen(guest, 'boot-screen')
-        assert 'VMM ready:' in initial_screen and 'Kernel started.' in initial_screen, initial_screen
+        boot_deadline = time.monotonic() + 10
+        while True:
+            time.sleep(0.2)
+            guest.qmp('stop')
+            initial_screen = screen(guest, 'boot-screen')
+            if 'VMM ready:' in initial_screen and 'Kernel started.' in initial_screen:
+                break
+            assert time.monotonic() < boot_deadline, initial_screen
+            guest.qmp('cont')
         baseline_bitmap = guest.read(symbols['_bitmap'], 128 * 1024, 'initial-bitmap')
         baseline_metadata = [guest.read(symbols[s], 8192, f'initial-{s}')
                              for s in ('_occupied', '_heads', '_tails')]
@@ -131,6 +137,11 @@ def run_case(ram, function='_vmm_test_entry', fault=None, high_fixture=False):
         registers = guest.monitor('info registers')
         (build / f'{name}-registers.txt').write_text(registers)
         assert 'CR0=80010011' in registers and 'CR4=00000000' in registers
+        cr3 = int(re.search(r'CR3=([0-9a-fA-F]+)', registers)[1], 16)
+        bootstrap_cr3 = guest.value('_paging_directory_physical')
+        process_fault = fault in ('process-text', 'process-guard')
+        assert (cr3 != bootstrap_cr3) == process_fault
+        readonly = fault in ('readonly', 'process-text')
         ticks = guest.value('_timer_ticks')
         if fault is None:
             assert 'VMM tests passed:' in current_screen, current_screen
@@ -154,7 +165,7 @@ def run_case(ram, function='_vmm_test_entry', fault=None, high_fixture=False):
             assert actual_address == expected_address
             assert f'Faulting linear address (CR2): 0x{expected_address:08X}' in current_screen
             assert 'write, supervisor' in current_screen
-            assert ('protection violation' if fault == 'readonly' else 'non-present page') in current_screen
+            assert ('protection violation' if readonly else 'non-present page') in current_screen
             assert 'HLT=1' in registers
             assert int(re.search(r'EFL=([0-9a-fA-F]+)', registers)[1], 16) & 0x200 == 0
             guest.qmp('cont')
@@ -171,7 +182,7 @@ def run_case(ram, function='_vmm_test_entry', fault=None, high_fixture=False):
         # deliberate page fault, with PRESENT/WRITE error bits checked as well.
         faults = [(int(vector, 16), int(error, 16)) for vector, error in exceptions
                   if int(vector, 16) < 32]
-        assert faults == ([(14, 3 if fault == 'readonly' else 2)] if fault else []), faults
+        assert faults == ([(14, 3 if readonly else 2)] if fault else []), faults
         print(f'{name}: PASS' + ('; expected page fault and halt' if fault else
               '; bitmap/metadata restored, tables verified, timer continues'))
     finally:
@@ -188,3 +199,6 @@ if __name__ == '__main__':
     run_case(512, high_fixture=True)
     for probe in ('null', 'freed', 'readonly', 'boundary'):
         run_case(128, f'_vmm_fault_{probe}', probe)
+    run_case(128, '_address_space_test_entry', name='vmm-process-128m')
+    for probe in ('text', 'guard'):
+        run_case(128, f'_address_space_fault_{probe}', f'process-{probe}')

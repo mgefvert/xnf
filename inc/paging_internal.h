@@ -1,5 +1,5 @@
 /*
- * Internal page-table editing interface used by VMM and its tests.
+ * Internal non-PAE page-table interface for VMM and process address spaces.
  * Changing a translation does not allocate or release the physical frame behind it.
  */
 
@@ -7,6 +7,15 @@
 #define XNF_PAGING_INTERNAL_H
 
 #include "paging.h"
+
+/* Each directory/table consumes one 4 KiB page of 32-bit entries. */
+#define PAGING_TABLE_ENTRIES (PAGE_SIZE / 4u)
+#define PAGING_TABLE_SPAN (PAGE_SIZE * PAGING_TABLE_ENTRIES)
+#define PAGING_PRESENT 0x001u
+#define PAGING_USER 0x004u
+
+/* Seed the supervisor entries of a private, inactive, zeroed directory. */
+void paging_copy_kernel_directory(uint32_t *directory);
 
 /* VMM implementation interface, not an allocation API. Caller owns/reserves
    the virtual slot in non-preemptive normal context. Each operation preserves

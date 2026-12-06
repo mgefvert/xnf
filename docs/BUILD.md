@@ -37,7 +37,8 @@ the real objects. Both use the same flags. Among those flags:
 | `-fno-asynchronous-unwind-tables -fno-unwind-tables` | No stack-unwinding runtime exists |
 | `-Wall -Wextra -Werror` | Treat compiler diagnostics as build failures |
 
-The real link passes only the assembly object and selected kernel C objects.
+The real link passes the kernel assembly object, the built-in program object,
+and selected kernel C objects.
 Adding a file under `src/` or `inc/` regenerates CMake's source/header lists.
 Optional C tests live under `tests/kernel/` and are included only when
 `XNF_BUILD_TESTS=ON`. Those test sources use `-Os` to leave room within the
@@ -50,8 +51,9 @@ allocator headers.
 1. Assemble `asm/kernel.asm` with NASM `-f win32`. It includes `paging.asm`
    `interrupts.asm`, and `threads.asm` after switching to `BITS 32`; all must remain
    explicit custom-command dependencies.
-2. Compile the freestanding C files and link with `kernel.ld`. The assembly
-   entry object comes first so the first image byte is the real-mode entry.
+2. Compile the freestanding C files, build the user image described below, and
+   link with `kernel.ld`. The kernel assembly entry object comes first so the
+   first image byte is the real-mode entry.
 3. MinGW's PE-oriented linker produces an intermediate `kernel_linked.exe`
    whose section addresses match physical placement. It is a symbol source
    for tests, not a Windows program to launch.
@@ -69,6 +71,25 @@ allocator headers.
 
 Generated objects, temporary padding files, binaries, includes, and disk images
 belong in the build directory. The source tree holds source and build scripts.
+
+### Built-in user program
+
+NASM assembles [user/hello.asm](../user/hello.asm) separately. The user linker
+script places its entry at `0x10000000`, the start of the reserved user virtual
+range. Objcopy extracts the single read-only segment as `user_hello.bin`.
+[asm/builtin_program.asm](../asm/builtin_program.asm) embeds those bytes in the
+kernel's read-only data. The BIOS brings them into RAM with the kernel image.
+
+The [ProcessImage descriptor](../inc/process_image.h) gives the process loader
+the user entry address, the segment's user address, and its kernel source
+pointer and exact byte count. The address-space loader copies the image to
+private user text pages and supplies a stack. Process startup will use that
+address space when the kernel supports ring-3 execution.
+
+The sample uses the planned `int 0x80` ABI. EAX holds the call number.
+Console write (1) takes the message address in EBX and byte count in ECX.
+Process exit (2) takes the status in EBX. The syscall gate and dispatcher
+are needed before the program can print or exit.
 
 ## Running
 
@@ -159,8 +180,12 @@ preservation. A separate fixture exposes only high allocatable frames in real
 ordinary 512 MiB guest checks timer delivery during a large allocation.
 Host checks compare the full PMM and VMM bitmaps before/after,
 verify every kernel PTE and all future-user PDEs, and confirm timer progress.
-Four further guests verify exact fault addresses/error codes and halted IRQ
-state for null, freed, read-only-write, and user-boundary accesses. Logs and
+Separate guests verify exact fault addresses/error codes and halted IRQ state
+for null, freed, read-only-write, and bootstrap user-boundary accesses. The
+process fixture tests two private CR3s at the same user addresses, user and
+supervisor page permissions, shared kernel mappings, and rollback under
+physical exhaustion. Two further guests require page faults on a write to
+the process text and a write to its unmapped stack guard. Logs and
 snapshots stay in the build directory. VMM write fixtures describe only RAM
 actually backed by the emulator; PMM-only fixtures may describe synthetic RAM.
 

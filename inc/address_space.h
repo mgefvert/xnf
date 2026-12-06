@@ -1,0 +1,27 @@
+/*
+ * Build and release a private user address space for a kernel-resident image.
+ * The owner supplies a descriptor and controls when its directory can run.
+ */
+#ifndef XNF_ADDRESS_SPACE_H
+#define XNF_ADDRESS_SPACE_H
+
+#include <stdbool.h>
+#include "process_image.h"
+
+typedef struct ProcessAddressSpace {
+    uint32_t directory_physical; /* CR3 value while this address space runs. */
+    uint32_t entry;
+    uint32_t stack_top;          /* Initial ESP, just above a writable page. */
+    uint32_t *directory;         /* Owned VMM allocation base, supervisor alias. */
+} ProcessAddressSpace;
+
+/* Use a zero-initialized descriptor in normal context after VMM startup.
+   The caller exclusively owns it and keeps a live descriptor in one place.
+   Failure leaves it unchanged. This prepares mappings without activating them. */
+bool address_space_create(ProcessAddressSpace *space, const ProcessImage *image);
+
+/* After removing all runnable references and switching away, release the
+   backing pages and clear the descriptor. Reject an empty or active space. */
+bool address_space_destroy(ProcessAddressSpace *space);
+
+#endif

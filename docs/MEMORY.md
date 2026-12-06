@@ -114,7 +114,8 @@ Only the owner may return an allocated frame through `pmm_free_page()`.
 ## Kernel virtual address space
 
 The complete virtual interval `[0, 0x10000000)` belongs to the kernel.
-Addresses at and above `0x10000000` are left unmapped for future processes.
+The bootstrap directory leaves addresses at and above `0x10000000` unmapped.
+Private process directories can map that range.
 This division does not reserve the same physical interval: a low kernel
 virtual address may be backed by any PMM frame below 4 GiB.
 
@@ -147,7 +148,7 @@ the required CR4 and WP support.
 
 `paging_query(address, &mapping)` returns the physical byte address and
 effective RW permission for an existing kernel mapping. It returns false
-for absent pages, the future user range, null output pointers, or use before
+for absent pages, addresses in the user range, null output pointers, or use before
 activation. Accessed/dirty bits do not affect the returned permissions.
 
 `paging_internal.h` is an implementation interface for VMM and its tests:
@@ -194,9 +195,33 @@ locks or TLB shootdowns. The caller must stop using memory before freeing it
 and must not separately free its backing frames through PMM. As with ordinary pointer allocators, a stale pointer cannot be detected
 after its address has been reused for a new allocation.
 
-The [heap](HEAP.md) now provides `kmalloc`, `kcalloc`, and `kfree` on top
-of VMM. Kernel section protection, stack guards,
-demand paging, process address spaces, and swapping remain future work.
+The [heap](HEAP.md) provides `kmalloc`, `kcalloc`, and `kfree` on top of VMM.
+Kernel section protection, kernel stack guards, demand paging, and swapping
+remain future work.
+
+## Private user address spaces
+
+`address_space_create()` takes a kernel-resident [ProcessImage](../inc/process_image.h)
+and an empty, caller-owned [ProcessAddressSpace](../inc/address_space.h). It creates
+an inactive page directory whose first 64 entries reference the shared,
+supervisor-only kernel tables. Kernel mappings added through VMM are visible in
+every such directory because those entries reference the same tables.
+
+One private table covers `[0x10000000, 0x10400000)`. The loader copies the
+image to page-aligned, read-only user text pages within that range. The top
+of the range is the initial user ESP. The page immediately below ESP is a
+writable, zeroed stack, with an unmapped guard page below it. User text and
+stack have the USER bit set in both translation levels. Other user entries
+remain zero.
+
+VMM owns a single zeroed supervisor allocation for the directory, private
+table, stack, and text. The loader looks up each alias's physical address
+independently, since VMM frames can be scattered. User mappings borrow those
+frames. An allocation failure leaves the descriptor and page ownership
+unchanged. Upon teardown, the owner must first remove all references that could
+schedule the address space and switch away from its CR3. Destruction then
+detaches the user table, frees the VMM allocation, and clears the descriptor.
+These operations run in normal context with exclusive ownership of the descriptor.
 
 ## Reading the bit operations
 
@@ -215,8 +240,9 @@ A non-PAE virtual address has three fields:
 | 11..0 | Offset within a 4 KiB page | `address & 4095` |
 
 A PTE stores a page-aligned physical base in bits 31..12 and flags below it.
-Bit 0 is present; bit 1 permits writes; bit 2 permits user access and stays
-clear in XNF. Effective write permission requires RW at both levels.
+Bit 0 is present, bit 1 permits writes, and bit 2 permits user access.
+Effective write and user permissions require their respective bits at both
+levels.
 Masking with `0xFFFFF000` recovers the physical base. OR the original offset
 back in to translate a byte address. For example, virtual `0x0040307B` uses
 PDE 1, PTE 3, and offset `0x7B`; a PTE backed by frame `0x10002000` translates

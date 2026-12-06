@@ -64,6 +64,8 @@ when the infrastructure and allocators are ready.
 | `src/conio.c` | Text output, formatting, and cursor/color state |
 | `asm/interrupts.asm`, `src/interrupts.c` | Hardware entry/exit and exception diagnostics |
 | `asm/threads.asm`, `src/scheduler.c` | Kernel thread entry, scheduling, and stack lifetime |
+| `user/hello.asm`, `asm/builtin_program.asm` | Separately linked user program embedded in the kernel image |
+| `src/address_space.c` | Private user address-space construction and teardown |
 | `src/kernel.c` | Initialization order, timer bookkeeping, A/B demonstration |
 | `src/panic.c` | Fatal errors after the normal console becomes available |
 
@@ -76,8 +78,8 @@ ownership of either the virtual slot or the physical frame.
 The kernel runs in ring 0 on one CPU with a preemptive scheduler that can create
 workers at runtime and reclaim their stacks when they return. Core shared
 services exclude preemption internally on that CPU. Virtual
-addresses below `0x10000000` belong to the kernel; higher addresses are
-reserved for future user processes and remain unmapped. This boundary says
+addresses below `0x10000000` belong to the kernel. Private user directories
+can map the built-in image and stack above that boundary. This boundary says
 nothing about where the kernel's physical RAM must come from.
 
 VMM can return zeroed, virtually contiguous allocations in units of 4 KiB.
