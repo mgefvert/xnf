@@ -20,9 +20,10 @@ typedef struct ProcessAddressSpace {
    Failure leaves it unchanged. This prepares mappings without activating them. */
 bool address_space_create(ProcessAddressSpace *space, const ProcessImage *image);
 
-/* Check every page in a user read range without touching its contents. The
-   caller keeps the address space live and its mappings stable. */
-bool address_space_user_readable(const ProcessAddressSpace *space, uint32_t address, uint32_t size);
+/* Check every page in a user range without touching its contents. Pass
+   writable for a kernel-to-user copy. The caller keeps the mappings stable. */
+bool address_space_user_access(const ProcessAddressSpace *space, uint32_t address, uint32_t size,
+                               bool writable);
 
 /* After removing all runnable references and switching away, release the
    backing pages and clear the descriptor. Reject an empty or active space. */

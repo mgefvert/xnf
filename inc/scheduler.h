@@ -14,9 +14,10 @@ typedef void (*KernelThreadEntry)(void);
    separate contexts. */
 #define SCHEDULER_MAX_THREADS 8u
 
-/* Start once in normal context after VMM initialization. Creates both stacks
-   before enabling scheduling; failure leaves scheduling inactive. Both entries
-   inherit the caller's IF. The bootstrap caller remains runnable. */
+/* Start once in normal context after VMM initialization. Pass two null entries
+   for no initial workers, or two valid entries to start a pair. Both stacks
+   are ready before scheduling begins. Failure leaves scheduling inactive.
+   Workers inherit the caller's IF. The bootstrap caller remains runnable. */
 bool scheduler_start(KernelThreadEntry first, KernelThreadEntry second);
 
 /* Create a runnable thread after startup from normal context. The new thread

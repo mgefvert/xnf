@@ -1,22 +1,20 @@
 # Kernel threads and user contexts
 
-XNF has a single-CPU scheduler. Normal boot starts two demonstration
-threads after memory and object initialization. One prints `A` and the other
-prints `B`, each then sleeping for 100 ticks, approximately one second. Output
-order is not guaranteed. Test builds instead retain the bootstrap idle loop so
+XNF has a single-CPU scheduler. Normal boot starts the built-in `hello` process
+after initializing memory and I/O. Test builds retain the bootstrap idle loop so
 host-selected allocator and scheduler fixtures can start from a clean state.
 The scheduler provides preemption, timed sleep, event waits, and runtime worker
 creation.
 
 ## Startup and lifetime
 
-`scheduler_start(first, second)` in [inc/scheduler.h](../inc/scheduler.h) creates
-two workers in addition to the calling bootstrap context. It requires
-initialized VMM, valid entry functions, and normal single-CPU context. It masks
-interrupts during setup, allocates each 16 KiB stack through VMM, and restores
-the caller's original IF. If either allocation fails it rolls back the first;
-invalid arguments or repeated startup also return false. Scheduling becomes
-active only after both stacks and frames are ready.
+`scheduler_start(first, second)` in [inc/scheduler.h](../inc/scheduler.h) starts
+with the calling bootstrap context and optionally a pair of workers. Normal
+boot passes two null entries and launches the user process separately. The
+call requires initialized VMM and normal single-CPU context. With two valid
+entries it allocates both 16 KiB stacks before making the pair runnable and
+rolls back a partial allocation. A mixed null and non-null pair or repeated
+startup returns false. The call restores the original IF.
 
 `scheduler_create(entry)` creates another runnable worker from normal context
 after startup. There are eight worker slots, including the startup pair.
@@ -31,8 +29,7 @@ kernel-resident image after scheduler startup. It uses the same worker slots
 and allocates a private address space and 16 KiB supervisor stack. It rolls
 back the address space if the supervisor stack allocation fails, and only
 publishes a runnable context once both are ready. Processes begin in ring 3
-with IF set and IOPL zero. Normal boot starts the built-in `hello` program
-alongside the two demonstration workers.
+with IF set and IOPL zero.
 
 The bootstrap context retains its existing stack and can also sleep. Normal
 boot calls `scheduler_finish_bootstrap()` after startup, permanently removing
@@ -165,7 +162,7 @@ repeated process cleanup. The host compares the full PMM and VMM ownership
 bitmaps before and after the run.
 Expected test artifacts remain in the build directory.
 
-`python tests/ab_qemu.py --build cmake-build-debug` checks normal A/B startup
-in 128/512 MiB guests, including continued output, timer progress, bootstrap
-retirement, idle, control registers, and fault/reset logs. Running it against
-`cmake-build-tests` redirects a disposable fixture guest into the same demo.
+`python tests/hello_qemu.py --build cmake-build-debug` checks the greeting
+in 128/512 MiB guests, including quiet idle while waiting and after exit,
+timer progress, and bootstrap retirement. Running it against
+`cmake-build-tests` also checks type-ahead and process page reclamation.

@@ -1,10 +1,7 @@
 # XNF console and hardware I/O
 
-[src/conio.c](../src/conio.c) and [inc/conio.h](../inc/conio.h) provide the console.
-The BIOS loader reads the disk, but the running kernel's current I/O consists
-of VGA text memory, the VGA cursor, and the interrupt-controller operations
-described in [INTERRUPTS.md](INTERRUPTS.md). There is no keyboard
-driver or general device framework yet.
+[src/conio.c](../src/conio.c) provides VGA output, and
+[src/keyboard.c](../src/keyboard.c) provides PS/2 keyboard input.
 
 ## Text memory and color
 
@@ -87,6 +84,23 @@ entire range before writing to VGA, including every page a buffer crosses.
 EAX returns the number of bytes written, `-14` for an invalid address, or
 `-22` for an oversized request. A zero-length request returns zero without
 reading EBX. Output uses the same cursor and scrolling behavior as `kputc`.
+
+## Keyboard input
+
+Boot configures the first PS/2 port to accept device set 2 and translate it to
+set 1. IRQ1 drains pending scancodes into a 64-byte ring and wakes readers
+through the scheduler's wait queue. The driver discards bytes beyond the
+ring's capacity. The reader decodes keys under the wait queue's IRQ
+exclusion, so the empty check and sleep cannot miss an arriving key.
+The decoder provides US ASCII, Shift, Caps Lock, Enter, and Backspace.
+
+`int 0x80` with EAX set to 3 reads into the writable user buffer in EBX.
+ECX holds the capacity, up to 256 bytes. The kernel validates the full
+buffer before waiting. A nonempty read blocks until it can return at least
+one decoded byte and may return fewer bytes than requested. EAX returns
+the count, `-14` for an invalid buffer, `-22` for excess capacity, or
+`-19` if the keyboard is unavailable. A zero-length read returns zero
+immediately. The user program handles echo, Backspace, and line collection.
 
 ## Execution context and failures
 

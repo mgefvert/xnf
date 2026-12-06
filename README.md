@@ -1,19 +1,20 @@
 # XNF
 
 XNF is a small educational 32-bit x86 kernel written in NASM and freestanding C. It boots through a legacy BIOS, enters 
-protected mode, initializes memory management, and runs two simple kernel threads.
+protected mode, initializes memory management, and runs kernel threads and a built-in ring-3 program.
 
 ## Features
 
 - BIOS bootloader and i686 protected-mode startup.
 - E820 memory discovery, physical frame allocation, paging, and virtual memory management.
 - A kernel heap with aligned allocations, zero-initialized allocations, and extent reclamation.
-- VGA text output, exception diagnostics, and timer interrupts.
-- Single-CPU preemptive scheduling and a timed A/B thread demonstration.
+- VGA text output, PS/2 keyboard input, exception diagnostics, and timer interrupts.
+- Single-CPU preemptive scheduling for kernel threads and user processes.
 - Managed strings, containers, and a typed object registry.
 - QEMU-based boot and subsystem tests.
 
-XNF runs on a single CPU in kernel mode. It does not yet provide user processes, a filesystem, or keyboard and disk drivers.
+At the `Name? ` prompt, type a name and press Enter. The built-in program reads
+the keyboard through a blocking syscall, prints a greeting, and exits.
 
 ## Build and run
 

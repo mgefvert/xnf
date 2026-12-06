@@ -1,5 +1,5 @@
 ; -----------------------------------------------------------------------------
-; Hardware entry/exit for CPU exceptions and the timer IRQ.
+; Hardware entry/exit for exceptions, timer, keyboard, and syscall gates.
 ; Builds the IDT, configures the PIC and PIT, and preserves interrupt frames.
 ; -----------------------------------------------------------------------------
 
@@ -11,6 +11,7 @@ BITS 32
 IDT_ENTRY_COUNT      equ 256
 EXCEPTION_COUNT      equ 32
 IRQ0_VECTOR          equ 0x20
+IRQ1_VECTOR          equ 0x21
 YIELD_VECTOR         equ 0x30
 SYSCALL_VECTOR       equ 0x80
 PIC_MASTER_COMMAND   equ 0x20
@@ -25,10 +26,12 @@ PIT_CHANNEL0_DIVISOR equ 11932
 
 extern _exception_handler
 extern _timer_handler
+extern _keyboard_irq
 extern _scheduler_select
 extern _syscall_handler
 global _interrupts_init
 global _interrupts_enable_and_halt
+global _interrupts_unmask_keyboard
 
 section .text
 
@@ -138,6 +141,18 @@ irq0_stub:
     RESTORE_CONTEXT
     iretd                      ; Restores EIP, CS, and the interrupted EFLAGS/IF.
 
+irq1_stub:
+    SAVE_CONTEXT
+    mov ebp, esp
+    and esp, 0xFFFFFFF0
+    call _keyboard_irq
+    ; Acknowledge the master PIC after draining the controller output.
+    mov al, 0x20
+    out PIC_MASTER_COMMAND, al
+    mov esp, ebp
+    RESTORE_CONTEXT
+    iretd
+
 ; Software yield presents the same saved-register frame as IRQ0, but
 ; is not a PIC interrupt and must not send an end-of-interrupt command.
 yield_stub:
@@ -151,8 +166,8 @@ yield_stub:
     RESTORE_CONTEXT
     iretd
 
-; The user-callable interrupt gate keeps IRQs masked for the bounded write.
-; C edits only the return value in the saved frame when the call returns.
+; Blocking reads can open an interrupt window in C. The restore path runs
+; with IF clear, and IRETD restores the user's saved flags.
 syscall_stub:
     SAVE_CONTEXT
     mov ebp, esp
@@ -214,6 +229,15 @@ _interrupts_init:
     ; Keep hardware IRQ0 in this same IDT, immediately after CPU exceptions.
     mov eax, irq0_stub
     mov edi, idt + IRQ0_VECTOR * 8
+    mov [edi], ax
+    mov word [edi + 2], KERNEL_CODE_SELECTOR
+    mov byte [edi + 4], 0
+    mov byte [edi + 5], 0x8E
+    shr eax, 16
+    mov [edi + 6], ax
+
+    mov eax, irq1_stub
+    mov edi, idt + IRQ1_VECTOR * 8
     mov [edi], ax
     mov word [edi + 2], KERNEL_CODE_SELECTOR
     mov byte [edi + 4], 0
@@ -295,6 +319,13 @@ _interrupts_init:
 pic_io_wait:
     ; A harmless legacy port write gives the PIC time to process commands.
     out 0x80, al
+    ret
+
+; Called during boot after the first PS/2 port has enabled IRQ delivery.
+_interrupts_unmask_keyboard:
+    in al, PIC_MASTER_DATA
+    and al, 0xFD               ; Clear the IRQ1 mask bit, preserve other masks.
+    out PIC_MASTER_DATA, al
     ret
 
 ; Enable maskable interrupts only when the caller is ready to idle. STI delays

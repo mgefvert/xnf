@@ -1,5 +1,5 @@
 /*
- * Kernel initialization and the two sleeping demonstration threads.
+ * Kernel initialization and launch of the built-in user program.
  * Orders memory-manager handovers and keeps console work outside IRQ handlers.
  */
 
@@ -10,6 +10,7 @@
 #include "pmm.h"
 #include "vmm.h"
 #include "kheap.h"
+#include "keyboard.h"
 #include "object.h"
 #include "panic.h"
 #include "process.h"
@@ -17,9 +18,6 @@
 #ifdef XNF_BUILD_TESTS
 #include "kernel_test.h"
 #endif
-
-/* Channel 0 is programmed for approximately 100 ticks per second. */
-#define THREAD_DISPLAY_INTERVAL 100u
 
 /* IRQ0 changes this asynchronously. Volatile forces normal code to reload
    it; an aligned 32-bit read is atomic on the current single CPU. */
@@ -37,28 +35,12 @@ void timer_handler(void)
 #endif
 }
 
-static void print_a(void)
-{
-    for (;;) {
-        kputc('A');
-        if (!scheduler_sleep(THREAD_DISPLAY_INTERVAL)) kernel_panic("Thread A", "sleep failed");
-    }
-}
-
-static void print_b(void)
-{
-    for (;;) {
-        kputc('B');
-        if (!scheduler_sleep(THREAD_DISPLAY_INTERVAL)) kernel_panic("Thread B", "sleep failed");
-    }
-}
-
 /* Test guests may redirect here after initialization without changing their
-   default allocator fixtures. New threads inherit the enabled IF. */
+   default allocator fixtures. */
 void kernel_demo_start(void)
 {
     __asm__ volatile ("sti" : : : "memory");
-    if (!scheduler_start(print_a, print_b)) kernel_panic("Scheduler", "thread startup failed");
+    if (!scheduler_start(0, 0)) kernel_panic("Scheduler", "startup failed");
     if (!start_process(&builtin_hello_image)) kernel_panic("Process", "hello startup failed");
     scheduler_finish_bootstrap();
 }
@@ -66,6 +48,7 @@ void kernel_demo_start(void)
 void kernel_main(void)
 {
 #ifdef XNF_BUILD_TESTS
+    const uint32_t heartbeat_ticks = 100u; /* Approximately one second. */
     uint32_t last_displayed_ticks = 0;
 #endif
 
@@ -86,18 +69,19 @@ void kernel_main(void)
     vmm_init();
     kheap_init();
     if (object_manager_init() != OBJECT_OK) kernel_panic("Object", "initialization failed");
+    if (!keyboard_init()) kputs("PS/2 keyboard unavailable.\n");
 
     kprintf("Kernel started.\n");
 
 #ifdef XNF_BUILD_TESTS
-    /* Keep host-selected test entries and synthetic low-memory fixtures
-       independent of the permanent demonstration stacks. */
+    /* Leave the scheduler inactive for host-selected test entries and
+       synthetic low-memory fixtures. */
     for (;;) {
         uint32_t ticks = timer_ticks;
 
         /* Unsigned subtraction handles a wrapping tick counter. The PIT's
            integer divisor makes the one-second interval approximate. */
-        if ((uint32_t)(ticks - last_displayed_ticks) >= THREAD_DISPLAY_INTERVAL) {
+        if ((uint32_t)(ticks - last_displayed_ticks) >= heartbeat_ticks) {
             last_displayed_ticks = ticks;
             kputc('.');
         }

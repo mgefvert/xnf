@@ -135,13 +135,13 @@ static bool create_thread(Thread *thread, KernelThreadEntry entry, uint32_t flag
 bool scheduler_start(KernelThreadEntry first, KernelThreadEntry second)
 {
     uint32_t flags = irq_save();
-    if (active || !first || !second || !vmm_is_initialized() ||
-        !create_thread(&threads[1], first, flags)) {
+    if (active || !vmm_is_initialized() || ((first == NULL) != (second == NULL)) ||
+        (first && !create_thread(&threads[1], first, flags))) {
         irq_restore(flags);
         return false;
     }
     /* Publish the startup pair together so either both run or neither runs. */
-    if (!create_thread(&threads[2], second, flags)) {
+    if (second && !create_thread(&threads[2], second, flags)) {
         if (!vmm_free_pages(threads[1].stack)) kernel_panic("Scheduler", "stack rollback failed");
         threads[1] = (Thread){0};
         irq_restore(flags);

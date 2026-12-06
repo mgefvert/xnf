@@ -2,7 +2,7 @@
 
 XNF is a small educational 32-bit x86 kernel. It boots through a legacy BIOS,
 enters protected mode, establishes paging and memory allocators, then runs
-two timer-scheduled demonstration threads. It is
+an interactive ring-3 greeting program. It is
 freestanding: there is no host OS, C runtime startup, or standard library to
 initialize globals, allocate memory, or print messages on its behalf.
 
@@ -39,11 +39,12 @@ The technical guides explain current behavior and limitations for any reader.
    paging, initializes PMM, and permanently retires bootstrap allocation.
    A test build additionally runs the PMM ownership self-test.
 6. VMM initializes its virtual arena, then the heap and object manager initialize
-   without reserving backing pages. Normal boot enables interrupts, allocates
-   two thread stacks, starts the scheduler, launches the built-in `hello`
-   process, and retires the bootstrap context. The process prints once and
-   exits. Two threads print A and B approximately once per second. Test
-   builds retain the bootstrap idle loop for fixtures.
+   without reserving backing pages. Boot configures the PS/2 keyboard before
+   enabling interrupts. Normal boot starts the scheduler, launches the
+   built-in `hello` process, and retires the bootstrap context. The process
+   prompts for a name, prints a greeting after Enter, and exits. The kernel
+   idles when no process is runnable. Test builds retain the bootstrap idle
+   loop for fixtures.
 
 The order is part of correctness: early C cannot use zero-initialized globals
 before `.bss` is cleared, PMM needs the normalized reservations, and VMM needs
@@ -63,11 +64,12 @@ when the infrastructure and allocators are ready.
 | `src/helpers.c` | Managed strings, byte helpers, and borrowed-pointer containers |
 | `src/object.c` | Typed object lifetime and named-object registry |
 | `src/conio.c` | Text output, formatting, and cursor/color state |
+| `src/keyboard.c` | PS/2 IRQ input, scancode buffering, and blocking reads |
 | `asm/interrupts.asm`, `src/interrupts.c` | Hardware entry/exit and exception diagnostics |
 | `asm/threads.asm`, `src/scheduler.c` | Kernel thread entry, scheduling, and stack lifetime |
 | `user/hello.asm`, `asm/builtin_program.asm` | Separately linked user program embedded in the kernel image |
 | `src/address_space.c` | Private user address-space construction and teardown |
-| `src/kernel.c` | Initialization order, timer bookkeeping, A/B demonstration |
+| `src/kernel.c` | Initialization order, timer bookkeeping, and user program launch |
 | `src/panic.c` | Fatal errors after the normal console becomes available |
 
 Public C interfaces live in `inc/`. `paging_internal.h` is deliberately an
@@ -86,8 +88,8 @@ nothing about where the kernel's physical RAM must come from.
 
 VMM can return zeroed, virtually contiguous allocations in units of 4 KiB.
 The heap provides 16-byte-aligned `kmalloc`/`kcalloc` objects and `kfree`, returning
-empty extents to VMM. User code can write to the console and exit through
-system calls. Console input, the filesystem, and runtime disk I/O remain future work.
+empty extents to VMM. User code can read from the keyboard, write to the console,
+and exit through system calls. A filesystem and runtime disk I/O remain future work.
 The PIT generates timer IRQs
 at approximately 100 Hz. Kernel section protection, guard pages, demand paging,
 and SMP synchronization are future work, not implied by the existing paging.

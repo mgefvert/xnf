@@ -290,6 +290,7 @@ void scheduler_test_user(void)
 extern const uint8_t user_bad_write_start[], user_bad_write_end[];
 extern const uint8_t user_page_fault_start[], user_page_fault_end[];
 extern const uint8_t user_instruction_fault_start[], user_instruction_fault_end[];
+extern const uint8_t user_write_exit_start[], user_write_exit_end[];
 
 static bool process_cleanup_done(uint32_t physical, uint32_t virtual_pages)
 {
@@ -310,6 +311,9 @@ void scheduler_test_syscalls(void)
                              user_instruction_fault_end};
     uint32_t physical = pmm_free_pages();
     uint32_t virtual_pages = vmm_free_page_count();
+    ProcessImage write_exit = builtin_hello_image;
+    write_exit.text_bytes = user_write_exit_start;
+    write_exit.text_size = (uint32_t)user_write_exit_end - (uint32_t)user_write_exit_start;
     __asm__ volatile ("sti" : : : "memory");
     if (!scheduler_start(user_test_empty_worker, user_test_empty_worker) ||
         !process_cleanup_done(physical, virtual_pages))
@@ -317,7 +321,7 @@ void scheduler_test_syscalls(void)
 
     /* Go past the slot count, so releasing pages alone cannot pass. */
     for (uint32_t i = 0; i <= SCHEDULER_MAX_THREADS && !scheduler_test_error; ++i) {
-        if (!start_process(&builtin_hello_image) || !process_cleanup_done(physical, virtual_pages))
+        if (!start_process(&write_exit) || !process_cleanup_done(physical, virtual_pages))
             scheduler_test_error = 81;
     }
     /* Leave room on VGA for the lifecycle messages and both fault reports. */
@@ -329,7 +333,7 @@ void scheduler_test_syscalls(void)
         if (!start_process(&image) || !process_cleanup_done(physical, virtual_pages))
             scheduler_test_error = 82 + i;
     }
-    if (!start_process(&builtin_hello_image) || !process_cleanup_done(physical, virtual_pages))
+    if (!start_process(&write_exit) || !process_cleanup_done(physical, virtual_pages))
         scheduler_test_error = 85;
     scheduler_test_stage = 9;
     for (;;) { }

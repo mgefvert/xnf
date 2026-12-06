@@ -1,14 +1,14 @@
 # XNF interrupts and diagnostics
 
 [asm/interrupts.asm](../asm/interrupts.asm) handles processor entry/exit, IDT/PIC/PIT
-setup, the timer IRQ, and a software yield gate. [src/interrupts.c](../src/interrupts.c)
+setup, timer and keyboard IRQs, and the yield and syscall gates. [src/interrupts.c](../src/interrupts.c)
 interprets exception frames; [src/kernel.c](../src/kernel.c) owns timer bookkeeping and idle
 policy. See [boot](BOOT.md) for the flat ring-0 segment assumptions.
 
 ## IDT and PIC
 
 The IDT has 256 descriptors in reserved kernel `.bss`. Initialization clears
-all descriptors, installs the 32 CPU exception gates, IRQ0, a ring-0 software
+all descriptors, installs the 32 CPU exception gates, IRQ0, IRQ1, a ring-0 software
 yield gate at `0x30`, and a ring-3-callable syscall gate at `0x80`, then loads
 IDTR. All gates enter kernel code selector `0x08` and clear IF. Only the
 syscall gate has DPL 3.
@@ -16,8 +16,9 @@ syscall gate has DPL 3.
 The legacy master/slave 8259 PICs initially occupy vector ranges that conflict
 with CPU exceptions. Initialization remaps master IRQs to `0x20..0x27` and
 slave IRQs to `0x28..0x2F`. It programs the IRQ2 cascade and 8086 mode, then
-masks all lines except master IRQ0. IRQ2 remains masked, so slave IRQs cannot
-arrive yet. Port `0x80` writes provide legacy delay between PIC commands.
+masks all lines except master IRQ0. The keyboard driver unmasks IRQ1 after
+successful controller setup. IRQ2 remains masked, so slave IRQs cannot arrive
+yet. Port `0x80` writes provide legacy delay between PIC commands.
 
 | Ports | Device interface |
 | --- | --- |
@@ -80,7 +81,10 @@ arrives in EAX, with arguments in EBX and ECX. The dispatcher keeps IF clear
 for its bounded console write and returns through IRETD with EAX replaced.
 Call 1 is [console write](IO.md#user-console-output). Call 2 terminates the
 current process and never returns. EBX carries an exit status reserved
-for a future waiting parent. An unknown call returns `-38` in EAX.
+for a future waiting parent. Call 3 is [console read](IO.md#keyboard-input).
+It enables IRQs while waiting and masks them again before copying bytes and
+returning. The syscall frame stays on the blocked process's supervisor stack.
+An unknown call returns `-38` in EAX.
 
 ## Timer and idle loop
 
@@ -105,10 +109,13 @@ the frame, startup, and execution restrictions.
 An IRQ producer can publish readiness and call `wait_queue_wake_one()` with IF
 clear. Waking only makes a thread runnable, so the handler can finish device
 service and PIC acknowledgment before a scheduling decision switches stacks.
+IRQ1 drains the keyboard controller before acknowledging the master PIC.
+It wakes a reader for the next scheduling decision, and IRQ0 still drives
+round-robin scheduling.
 
-The normal demonstration threads each sleep for 100 ticks between characters,
-approximately one second; the integer divisor is not exact. Test builds retain
-a bootstrap loop that prints occasional dots for independent test fixtures.
+Normal boot idles while the greeting process blocks for keyboard input and
+again after it exits. Test builds retain a bootstrap loop that prints
+occasional dots for independent fixtures.
 
 `interrupts_enable_and_halt()` executes `STI; HLT`. STI delays recognition
 through the following instruction, so a pending timer cannot arrive between

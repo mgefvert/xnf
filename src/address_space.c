@@ -64,9 +64,10 @@ bool address_space_create(ProcessAddressSpace *space, const ProcessImage *image)
     return true;
 }
 
-bool address_space_user_readable(const ProcessAddressSpace *space, uint32_t address, uint32_t size)
+bool address_space_user_access(const ProcessAddressSpace *space, uint32_t address, uint32_t size,
+                               bool writable)
 {
-    const uint32_t required = PAGING_PRESENT | PAGING_USER;
+    const uint32_t required = PAGING_PRESENT | PAGING_USER | (writable ? PAGING_WRITABLE : 0);
     if (!space || !space->directory)
         return false;
     if (!size)

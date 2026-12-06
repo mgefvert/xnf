@@ -90,7 +90,8 @@ ring-3 context on that address space.
 
 The sample uses the `int 0x80` ABI. EAX holds the call number.
 Console write (1) takes the message address in EBX and byte count in ECX.
-Process exit (2) takes the status in EBX. See [system calls](INTERRUPTS.md#system-calls).
+Process exit (2) takes the status in EBX. Console read (3) takes a writable
+buffer address in EBX and its capacity in ECX. See [system calls](INTERRUPTS.md#system-calls).
 
 ## Running
 
@@ -102,8 +103,9 @@ cmake --build cmake-build-debug --target run
 
 Equivalently, launch QEMU with `-drive format=raw,file=PATH_TO_BUILD/xnf.img`.
 The normal image should report memory initialization and paging success, reach
-`Kernel started.`, print `Hello from ring 3!` once, and continue printing
-`A` and `B` approximately once per second each. XNF assumes the BIOS VGA
+`Kernel started.`, and prompt with `Name? `. Type a name and press Enter
+to see `HELLO name!`. The console stays quiet while waiting and after the
+process exits. XNF assumes the BIOS VGA
 text mode; see [I/O](IO.md) and
 [interrupts](INTERRUPTS.md).
 
@@ -123,8 +125,8 @@ cmake -S . -B cmake-build-tests -DXNF_BUILD_TESTS=ON
 cmake --build cmake-build-tests
 python tests/boot_qemu.py --build cmake-build-debug
 python tests/boot_qemu.py --build cmake-build-tests
-python tests/ab_qemu.py --build cmake-build-debug
-python tests/ab_qemu.py --build cmake-build-tests
+python tests/hello_qemu.py --build cmake-build-debug
+python tests/hello_qemu.py --build cmake-build-tests
 python tests/pmm_qemu.py --build cmake-build-tests
 python tests/vmm_qemu.py --build cmake-build-tests
 python tests/kheap_qemu.py --build cmake-build-tests
@@ -149,9 +151,11 @@ Scheduler tests use disposable guests for explicit and timer-driven switches,
 runtime creation, repeated stack reclamation, wait-queue wakeups, and ring-3
 preemption with return to user code. They also verify invalid syscall
 arguments, user fault handling, and reuse of cleaned-up process slots.
-The A/B checks exercise normal startup, the built-in greeting, and the idle
-thread. See
-[THREADS.md](THREADS.md).
+The hello checks inject PS/2 keys after observing the greeting process on the
+keyboard wait queue. Test builds also verify type-ahead by confirming keys
+are queued before launching the process. Both cases check the greeting,
+process exit, and continued timer progress with no further console output.
+See [THREADS.md](THREADS.md).
 
 ### Boot checks
 

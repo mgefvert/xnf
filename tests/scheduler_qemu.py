@@ -152,7 +152,7 @@ def run_case(environment, mode, ram):
             # The accessible first byte of the text-to-hole probe is zero.
             # It must never reach VGA, even before the second page is checked.
             assert '\x00' not in raw, 'invalid write produced partial output'
-            assert raw.count('Hello from ring 3!') == 1, raw
+            assert raw.count('Write and exit OK') == 1, raw
             lifecycle = re.findall(r'\[process (\d+)\] (started|exited)', raw)
             assert len(lifecycle) == 8, raw
             for (start, started), (end, exited) in zip(lifecycle[::2], lifecycle[1::2]):
