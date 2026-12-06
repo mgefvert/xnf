@@ -1,15 +1,15 @@
 /*
- * Minimal round-robin scheduler for a bootstrap context and two kernel threads.
+ * Round-robin scheduler for bootstrap and kernel threads with owned stacks.
  * Interrupt assembly owns frame entry/exit; all contexts share one address space.
  */
+#include <stddef.h>
 #include "scheduler.h"
 #include "irq.h"
 #include "vmm.h"
 #include "panic.h"
 #include "preempt.h"
 
-#define THREAD_COUNT 3u
-#define IDLE_THREAD THREAD_COUNT
+#define THREAD_COUNT (1u + SCHEDULER_MAX_THREADS)
 #define STACK_PAGES 4u
 #define STACK_BYTES (STACK_PAGES * 4096u)
 #define INTERRUPT_FLAG 0x200u
@@ -23,18 +23,28 @@ typedef struct ThreadFrame {
 typedef char frame_size_check[sizeof(ThreadFrame) == 44 ? 1 : -1];
 typedef char frame_eip_check[__builtin_offsetof(ThreadFrame, eip) == 32 ? 1 : -1];
 
+typedef enum ThreadState {
+    THREAD_FREE,
+    THREAD_READY,
+    THREAD_SLEEPING,
+    THREAD_EXITED
+} ThreadState;
+
 typedef struct Thread {
     ThreadFrame *frame;
     KernelThreadEntry entry;
+    void *stack;
     uint32_t wake_tick;
-    bool sleeping;
+    ThreadState state;
 } Thread;
 
-static Thread threads[THREAD_COUNT + 1u];
-/* Idle executes only STI; HLT and interrupt handlers. This stack is part of
-   the validated bootstrap extent and requires no extra VMM allocation. */
+static Thread threads[THREAD_COUNT];
+static Thread idle;
+/* Idle also reclaims exited workers from this permanent stack. */
 static uint32_t idle_stack[1024] __attribute__((aligned(16)));
-static uint32_t current;
+static Thread *current;
+static Thread *exited;
+static uint32_t next_candidate;
 static bool active;
 static bool reschedule_pending;
 static bool bootstrap_finished;
@@ -45,7 +55,24 @@ extern volatile uint32_t timer_ticks;
 
 static void idle_thread(void)
 {
-    for (;;) interrupts_enable_and_halt();
+    for (;;) {
+        uint32_t flags = irq_save();
+        if (!exited) {
+            /* Keep IRQs masked through the pending-work check and into STI; HLT. */
+            interrupts_enable_and_halt();
+            continue;
+        }
+
+        /* The selector keeps this context running until the pending exit is
+           cleared. VMM runs here in thread context on the permanent stack. */
+        irq_restore(flags);
+        if (!vmm_free_pages(exited->stack)) kernel_panic("Scheduler", "stack reclamation failed");
+        flags = irq_save();
+        *exited = (Thread){0};
+        exited = NULL;
+        scheduler_yield();
+        irq_restore(flags);
+    }
 }
 
 static void prepare_thread(Thread *thread, void *stack, KernelThreadEntry entry,
@@ -61,67 +88,100 @@ static void prepare_thread(Thread *thread, void *stack, KernelThreadEntry entry,
     frame->eflags = 0x2u | (flags & INTERRUPT_FLAG);
     thread->frame = frame;
     thread->entry = entry;
+    thread->stack = stack;
+    thread->state = THREAD_READY;
+}
+
+static bool create_thread(Thread *thread, KernelThreadEntry entry, uint32_t flags)
+{
+    void *stack = vmm_alloc_pages(STACK_PAGES);
+    if (!stack)
+        return false;
+    prepare_thread(thread, stack, entry, flags, STACK_BYTES);
+    return true;
 }
 
 bool scheduler_start(KernelThreadEntry first, KernelThreadEntry second)
 {
     uint32_t flags = irq_save();
-    void *first_stack;
-    void *second_stack;
-    if (active || !first || !second || !vmm_is_initialized()) {
+    if (active || !first || !second || !vmm_is_initialized() ||
+        !create_thread(&threads[1], first, flags)) {
         irq_restore(flags);
         return false;
     }
-    /* No thread can run until both allocations and frames are complete. */
-    first_stack = vmm_alloc_pages(STACK_PAGES);
-    if (!first_stack) {
+    /* Publish the startup pair together so either both run or neither runs. */
+    if (!create_thread(&threads[2], second, flags)) {
+        if (!vmm_free_pages(threads[1].stack)) kernel_panic("Scheduler", "stack rollback failed");
+        threads[1] = (Thread){0};
         irq_restore(flags);
         return false;
     }
-    second_stack = vmm_alloc_pages(STACK_PAGES);
-    if (!second_stack) {
-        if (!vmm_free_pages(first_stack)) kernel_panic("Scheduler", "stack rollback failed");
-        irq_restore(flags);
-        return false;
-    }
-    prepare_thread(&threads[1], first_stack, first, flags, STACK_BYTES);
-    prepare_thread(&threads[2], second_stack, second, flags, STACK_BYTES);
-    prepare_thread(&threads[IDLE_THREAD], idle_stack, idle_thread, INTERRUPT_FLAG, sizeof(idle_stack));
-    current = 0;
+    prepare_thread(&idle, idle_stack, idle_thread, INTERRUPT_FLAG, sizeof(idle_stack));
+    threads[0].state = THREAD_READY;
+    current = &threads[0];
+    next_candidate = 1;
     active = true;
     irq_restore(flags);
     return true;
+}
+
+bool scheduler_create(KernelThreadEntry entry)
+{
+    uint32_t flags, slot;
+    bool created = false;
+    if (!entry) return false;
+
+    /* Keep the slot search, stack allocation and frame publication together.
+       IRQ0 can still deliver ticks when the caller has interrupts enabled. */
+    preempt_disable();
+    if (active) {
+        __asm__ volatile ("pushfl; popl %0" : "=r" (flags));
+        for (slot = 1; slot < THREAD_COUNT; ++slot) {
+            if (threads[slot].state == THREAD_FREE) {
+                created = create_thread(&threads[slot], entry, flags);
+                break;
+            }
+        }
+    }
+    preempt_enable();
+    return created;
 }
 
 /* Called only from interrupt gates with IF clear. Before startup, return the
    same frame so ordinary boot and its disposable tests retain their behavior. */
 ThreadFrame *scheduler_select(ThreadFrame *frame)
 {
-    uint32_t i, candidate, now;
+    uint32_t i, now;
     if (!active) return frame;
     if (preempt_disabled()) {
         reschedule_pending = true;
         return frame;
     }
     reschedule_pending = false;
-    threads[current].frame = frame;
+    current->frame = frame;
+    if (exited) {
+        current = &idle;
+        return current->frame;
+    }
+
     now = timer_ticks;
     for (i = 0; i < THREAD_COUNT; ++i) {
         /* Deadlines at most half the counter range away make signed modular
            subtraction unambiguous even when the 32-bit tick counter wraps. */
-        if (threads[i].sleeping && (int)(now - threads[i].wake_tick) >= 0)
-            threads[i].sleeping = false;
+        if (threads[i].state == THREAD_SLEEPING && (int)(now - threads[i].wake_tick) >= 0)
+            threads[i].state = THREAD_READY;
     }
-    candidate = current < THREAD_COUNT ? current : THREAD_COUNT - 1u;
     for (i = 0; i < THREAD_COUNT; ++i) {
-        candidate = (candidate + 1u) % THREAD_COUNT;
-        if (!threads[candidate].sleeping && (candidate != 0 || !bootstrap_finished)) {
+        Thread *candidate = &threads[next_candidate];
+        next_candidate = (next_candidate + 1u) % THREAD_COUNT;
+        if (candidate->state == THREAD_READY &&
+            (candidate != &threads[0] || !bootstrap_finished)) {
             current = candidate;
-            return threads[current].frame;
+            return current->frame;
         }
     }
-    current = IDLE_THREAD;
-    return threads[current].frame;
+    current = &idle;
+    return current->frame;
 }
 
 /* Called by the outermost preemption-enable with IRQs masked. */
@@ -135,15 +195,15 @@ bool scheduler_take_pending(void)
 bool scheduler_sleep(uint32_t ticks)
 {
     uint32_t flags = irq_save();
-    if (!active || current == IDLE_THREAD || !ticks || ticks > 0x7FFFFFFFu ||
+    if (!active || current == &idle || !ticks || ticks > 0x7FFFFFFFu ||
         !(flags & INTERRUPT_FLAG) || preempt_disabled()) {
         irq_restore(flags);
         return false;
     }
     /* Mark sleep and switch with IRQs masked so a tick cannot be lost between
        checking time and parking. IRETD resumes here with IF still clear. */
-    threads[current].wake_tick = timer_ticks + ticks;
-    threads[current].sleeping = true;
+    current->wake_tick = timer_ticks + ticks;
+    current->state = THREAD_SLEEPING;
     scheduler_yield();
     irq_restore(flags);
     return true;
@@ -152,7 +212,7 @@ bool scheduler_sleep(uint32_t ticks)
 void scheduler_finish_bootstrap(void)
 {
     uint32_t flags = irq_save();
-    if (!active || current != 0 || !(flags & INTERRUPT_FLAG) || preempt_disabled())
+    if (!active || current != &threads[0] || !(flags & INTERRUPT_FLAG) || preempt_disabled())
         kernel_panic("Scheduler", "invalid bootstrap finish");
     /* Once marked, the bootstrap frame must never be selected again. Keeping
        IRQs masked through the switch makes this transition indivisible. */
@@ -161,10 +221,16 @@ void scheduler_finish_bootstrap(void)
     kernel_panic("Scheduler", "finished bootstrap resumed");
 }
 
-/* New threads enter here through the assembly trampoline. Returning is a fatal
-   programming error: stacks and thread lifetime are permanent in this stage. */
-void scheduler_run_current(void)
+/* The software interrupt leaves this stack live until it restores idle's
+   frame. Only idle may release the stack once it has taken over. */
+void __attribute__((noreturn)) scheduler_run_current(void)
 {
-    threads[current].entry();
-    kernel_panic("Scheduler", "thread returned");
+    current->entry();
+    (void)irq_save();
+    if (current == &idle || preempt_disabled())
+        kernel_panic("Scheduler", "invalid thread exit");
+    current->state = THREAD_EXITED;
+    exited = current;
+    scheduler_yield();
+    kernel_panic("Scheduler", "exited thread resumed");
 }

@@ -63,7 +63,7 @@ when the infrastructure and allocators are ready.
 | `src/object.c` | Typed object lifetime and named-object registry |
 | `src/conio.c` | Text output, formatting, and cursor/color state |
 | `asm/interrupts.asm`, `src/interrupts.c` | Hardware entry/exit and exception diagnostics |
-| `asm/threads.asm`, `src/scheduler.c` | Experimental kernel thread entry and scheduling |
+| `asm/threads.asm`, `src/scheduler.c` | Kernel thread entry, scheduling, and stack lifetime |
 | `src/kernel.c` | Initialization order, timer bookkeeping, A/B demonstration |
 | `src/panic.c` | Fatal errors after the normal console becomes available |
 
@@ -73,8 +73,9 @@ ownership of either the virtual slot or the physical frame.
 
 ## Current scope
 
-The kernel runs in ring 0 on one CPU with a simple preemptive scheduler; core
-shared services exclude preemption internally on that CPU. Virtual
+The kernel runs in ring 0 on one CPU with a preemptive scheduler that can create
+workers at runtime and reclaim their stacks when they return. Core shared
+services exclude preemption internally on that CPU. Virtual
 addresses below `0x10000000` belong to the kernel; higher addresses are
 reserved for future user processes and remain unmapped. This boundary says
 nothing about where the kernel's physical RAM must come from.

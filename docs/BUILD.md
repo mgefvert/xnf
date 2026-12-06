@@ -123,8 +123,9 @@ containers, pressure rollback, and ownership cleanup. See
 Object-manager tests use the same heap harness, plus isolated pre-heap and
 invalid-release guests. See [OBJECTS.md](OBJECTS.md).
 
-Scheduler tests use disposable guests for explicit and timer-driven switches;
-the A/B checks also exercise normal startup and the idle thread. See
+Scheduler tests use disposable guests for explicit and timer-driven switches,
+runtime creation, and repeated stack reclamation. The A/B checks also exercise
+normal startup and the idle thread. See
 [THREADS.md](THREADS.md).
 
 ### Boot checks

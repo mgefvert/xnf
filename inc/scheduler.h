@@ -1,5 +1,5 @@
 /*
- * Experimental single-CPU, ring-0 scheduler for two permanent kernel threads.
+ * Single-CPU, ring-0 scheduler with owned stacks for kernel threads.
  * Shared kernel services use single-CPU preemption exclusion in normal context.
  */
 #ifndef XNF_SCHEDULER_H
@@ -10,11 +10,21 @@
 
 typedef void (*KernelThreadEntry)(void);
 
+/* Worker slots shared by startup and runtime creation. Bootstrap and idle
+   have separate contexts. */
+#define SCHEDULER_MAX_THREADS 8u
+
 /* Start once in normal context after VMM initialization. Creates both stacks
    before enabling scheduling; failure leaves scheduling inactive. Both entries
-   inherit the caller's IF and must never return. The bootstrap caller becomes
-   the third runnable context. */
+   inherit the caller's IF. The bootstrap caller remains runnable. */
 bool scheduler_start(KernelThreadEntry first, KernelThreadEntry second);
+
+/* Create a runnable thread after startup from normal context. The new thread
+   inherits the caller's IF and may run before this call returns. On entry
+   return outside preemption guards, the scheduler reclaims its stack and slot.
+   Return false for a null entry, an inactive scheduler, or lack of a slot or
+   stack memory. */
+bool scheduler_create(KernelThreadEntry entry);
 
 /* Switch to the next runnable context. Never yield within a critical section. */
 void scheduler_yield(void);

@@ -1,6 +1,5 @@
 /*
- * Disposable guest exercises for voluntary and timer-driven context switches.
- * Workers touch only private stacks and test counters, never shared services.
+ * Disposable guest exercises for context switches and thread stack lifetime.
  */
 #include "types.h"
 #include "scheduler.h"
@@ -149,6 +148,90 @@ void scheduler_test_failure(void)
     if (!pmm_free_page(retained) || !scheduler_start(first, second) ||
         pmm_free_pages() != 0 || vmm_free_page_count() != virtual_before - 8u)
         scheduler_test_error = 22;
+    if (scheduler_create(first) || pmm_free_pages() != 0 ||
+        vmm_free_page_count() != virtual_before - 8u)
+        scheduler_test_error = 23;
     scheduler_test_stage = 3;
     for (;;) __asm__ volatile ("cli; hlt");
+}
+
+/* The bootstrap and these workers run with IF clear for deterministic batches.
+   The reclamation context must run even when a worker exits with IF clear. */
+static uint32_t lifecycle_stacks[SCHEDULER_MAX_THREADS];
+
+static void lifecycle_worker(void)
+{
+    uint32_t local;
+    uint32_t index = scheduler_test_counts[0]++;
+    if (index >= SCHEDULER_MAX_THREADS) {
+        scheduler_test_error = 50;
+        return;
+    }
+    lifecycle_stacks[index] = (uint32_t)&local;
+}
+
+static bool stacks_reclaimed(uint32_t count, uint32_t physical, uint32_t virtual_pages)
+{
+    PagingMapping mapping;
+    if (scheduler_test_counts[0] != count || pmm_free_pages() != physical ||
+        vmm_free_page_count() != virtual_pages)
+        return false;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (!lifecycle_stacks[i] || paging_query(lifecycle_stacks[i], &mapping))
+            return false;
+    }
+    return true;
+}
+
+static void lifecycle_final(void)
+{
+    uint32_t flags;
+    __asm__ volatile ("pushfl; popl %0" : "=r" (flags));
+    if (!(flags & 0x200u) || !scheduler_sleep(2))
+        scheduler_test_error = 51;
+    scheduler_test_stage = 6;
+}
+
+static void lifecycle_parent(void)
+{
+    if (!scheduler_create(lifecycle_final))
+        scheduler_test_error = 52;
+}
+
+void scheduler_test_lifecycle(void)
+{
+    (void)irq_save();
+    uint32_t physical = pmm_free_pages();
+    uint32_t virtual_pages = vmm_free_page_count();
+
+    if (scheduler_create(lifecycle_worker) ||
+        !scheduler_start(lifecycle_worker, lifecycle_worker) || scheduler_create(0))
+        scheduler_test_error = 53;
+    scheduler_yield();
+    if (!stacks_reclaimed(2, physical, virtual_pages))
+        scheduler_test_error = 54;
+
+    /* Each wave fills the worker table and returns every stack and slot. */
+    for (uint32_t cycle = 0; cycle < 16 && !scheduler_test_error; ++cycle) {
+        scheduler_test_counts[0] = 0;
+        for (uint32_t i = 0; i < SCHEDULER_MAX_THREADS; ++i) {
+            lifecycle_stacks[i] = 0;
+            if (!scheduler_create(lifecycle_worker))
+                scheduler_test_error = 55;
+        }
+        if (scheduler_create(lifecycle_worker) || scheduler_test_counts[0] != 0 ||
+            pmm_free_pages() != physical - 4u * SCHEDULER_MAX_THREADS ||
+            vmm_free_page_count() != virtual_pages - 4u * SCHEDULER_MAX_THREADS)
+            scheduler_test_error = 56;
+        scheduler_yield();
+        if (!stacks_reclaimed(SCHEDULER_MAX_THREADS, physical, virtual_pages))
+            scheduler_test_error = 57;
+    }
+
+    /* After bootstrap retirement, idle must reclaim the last worker with
+       no runnable successor. */
+    __asm__ volatile ("sti" : : : "memory");
+    if (!scheduler_create(lifecycle_parent))
+        scheduler_test_error = 58;
+    scheduler_finish_bootstrap();
 }

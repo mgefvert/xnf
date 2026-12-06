@@ -57,7 +57,7 @@ def run_case(environment, ram):
             return guest.value('_timer_ticks'), text.count('A'), text.count('B')
 
         ticks, before_a, before_b = snapshot('initial')
-        saw_idle = guest.value('_current') == 3
+        saw_idle = guest.value('_current') == symbols['_idle']
         deadline = time.monotonic() + 15
         while True:
             guest.qmp('cont')
@@ -65,8 +65,8 @@ def run_case(environment, ram):
             guest.qmp('stop')
             now = guest.value('_timer_ticks')
             current = guest.value('_current')
-            assert current != 0, 'retired bootstrap context was scheduled'
-            saw_idle = saw_idle or current == 3
+            assert current != symbols['_threads'], 'retired bootstrap context was scheduled'
+            saw_idle = saw_idle or current == symbols['_idle']
             if ((now - ticks) & 0xffffffff) >= 220:
                 break
             assert time.monotonic() < deadline, 'timer did not progress'

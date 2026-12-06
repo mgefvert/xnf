@@ -5,35 +5,47 @@ threads after memory and object initialization. One prints `A` and the other
 prints `B`, each then sleeping for 100 ticks, approximately one second. Output
 order is not guaranteed. Test builds instead retain the bootstrap idle loop so
 host-selected allocator and scheduler fixtures can start from a clean state.
-The scheduler provides basic preemption and timed sleep, not yet a general
-threading API.
+The scheduler provides preemption, timed sleep, and runtime worker creation.
 
 ## Startup and lifetime
 
 `scheduler_start(first, second)` in [inc/scheduler.h](../inc/scheduler.h) creates
-two permanent threads in addition to the calling bootstrap context. It requires
+two workers in addition to the calling bootstrap context. It requires
 initialized VMM, valid entry functions, and normal single-CPU context. It masks
 interrupts during setup, allocates each 16 KiB stack through VMM, and restores
 the caller's original IF. If either allocation fails it rolls back the first;
 invalid arguments or repeated startup also return false. Scheduling becomes
-active only after both stacks and frames are ready. New threads inherit the
-caller's IF; pass through startup with IF enabled for timer preemption.
+active only after both stacks and frames are ready.
+
+`scheduler_create(entry)` creates another runnable worker from normal context
+after startup. There are eight worker slots, including the startup pair.
+Bootstrap and idle have separate contexts. Creation allocates a zeroed 16 KiB
+VMM stack and publishes the completed frame under a preemption guard. It returns
+false for a null entry, inactive scheduler, full worker table, or stack allocation
+failure. Workers created by either API inherit the caller's IF. With IRQs enabled,
+a worker can run before the creation call returns.
 
 The bootstrap context retains its existing stack and can also sleep. Normal
 boot calls `scheduler_finish_bootstrap()` after startup, permanently removing
 that context from scheduling. It requires enabled IRQs and no preemption guard;
 it does not return. The existing assembly halt is a fallback if `kernel_main`
 ever returns. All ordinary contexts share the same address space and have
-equal priority. A separate idle context uses a 4 KiB stack inside the validated
-kernel extent. Entry functions
-must not return; a return panics. There is no stop, thread creation after
-startup, general wait primitive, reclamation, or stack guard page. The two
-allocated stacks therefore remain owned for the kernel's lifetime.
+equal priority. A separate idle context uses a permanent 4 KiB stack inside the
+validated kernel extent.
+
+Returning from a worker entry ends the thread. Return outside preemption guards
+after releasing any resources owned by the entry. With IRQs masked, the exit path
+marks the worker exited and requests a switch. The scheduler runs idle on its
+permanent stack so it can release the worker's stack through VMM in normal
+context. Only then does idle make the worker slot reusable and yield. If no
+ordinary context is ready, idle continues halting between IRQs. Bootstrap
+retirement leaves the original boot stack in the reserved kernel extent.
+Joining, canceling other threads, and stack guard pages remain future work.
 
 ## Switching
 
-The PIT interrupts approximately every 10 ms. Each IRQ chooses the next of the
-three runnable contexts in round-robin order; `scheduler_yield()` uses a
+The PIT interrupts approximately every 10 ms. Each IRQ chooses the next
+ready ordinary context in round-robin order; `scheduler_yield()` uses a
 ring-0 software interrupt to make the same selection explicitly. Before
 startup both paths resume their original frame. The interrupt gates clear IF
 during selection, and the timer acknowledges the PIC before switching stacks
@@ -50,10 +62,9 @@ uses modular tick arithmetic and works across 32-bit wrap. Deadlines must be
 within half the tick range; the comparison assumes a sleeper is examined
 within half a counter cycle of its deadline.
 
-If every remaining ordinary context sleeps, the scheduler runs the idle
-context. Its `STI; HLT` loop wakes on an IRQ, and the scheduler switches to a
-ready context when its deadline arrives. Idle is not selected while an
-ordinary context is ready.
+The scheduler selects idle when no ordinary context is ready or when a worker
+stack needs reclamation. Its `STI; HLT` loop wakes on an IRQ, and the scheduler
+switches to a ready context when its deadline arrives.
 
 The saved frame consists of PUSHAD's eight 32-bit words followed by the CPU's
 same-privilege EIP, CS, and EFLAGS. The scheduler stores its stack pointer and
@@ -81,8 +92,8 @@ never wait for an interrupted thread's console lock. The object manager drops
 its guard before invoking a destructor. See [MEMORY.md](MEMORY.md),
 [HEAP.md](HEAP.md), [IO.md](IO.md), and [OBJECTS.md](OBJECTS.md).
 Caller-owned containers, object bodies, and multi-call transactions still need
-explicit synchronization or exclusive ownership. SMP, safe thread termination,
-and general waiting primitives remain future work.
+explicit synchronization or exclusive ownership. SMP and general waiting
+primitives remain future work.
 
 ## Validation
 
@@ -93,8 +104,11 @@ yield; the host verifies that both keep progressing as timer ticks advance,
 checks their separate stacks and control registers, and inspects QEMU logs for
 faults and resets. Further guests exercise nested guards with continuing ticks,
 concurrent allocator/object/console work, destructors that sleep, tick wrap,
-all threads sleeping, idle, and wakeup. A separate memory-pressure guest forces
-the second stack allocation to fail, verifies rollback, and retries successfully.
+all threads sleeping, idle, and wakeup. Lifecycle guests repeatedly fill and drain
+the worker table, verify stack unmapping and restoration of physical and virtual
+page counts, and check that idle reclaims the last worker after bootstrap
+retirement. A memory-pressure guest forces the second startup stack allocation
+to fail, verifies rollback and retry, and checks runtime creation under exhaustion.
 Expected test artifacts remain in the build directory.
 
 `python tests/ab_qemu.py --build cmake-build-debug` checks normal A/B startup
