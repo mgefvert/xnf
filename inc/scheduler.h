@@ -1,5 +1,5 @@
 /*
- * Single-CPU, ring-0 scheduler with owned stacks for kernel threads.
+ * Single-CPU scheduler with kernel stacks for threads and user processes.
  * Shared kernel services use single-CPU preemption exclusion in normal context.
  */
 #ifndef XNF_SCHEDULER_H
@@ -10,8 +10,8 @@
 
 typedef void (*KernelThreadEntry)(void);
 
-/* Worker slots shared by startup and runtime creation. Bootstrap and idle
-   have separate contexts. */
+/* Slots shared by kernel workers and user processes. Bootstrap and idle have
+   separate contexts. */
 #define SCHEDULER_MAX_THREADS 8u
 
 /* Start once in normal context after VMM initialization. Creates both stacks

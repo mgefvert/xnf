@@ -12,6 +12,7 @@
 #include "kheap.h"
 #include "object.h"
 #include "panic.h"
+#include "process.h"
 #include "scheduler.h"
 #ifdef XNF_BUILD_TESTS
 #include "kernel_test.h"
@@ -58,6 +59,7 @@ void kernel_demo_start(void)
 {
     __asm__ volatile ("sti" : : : "memory");
     if (!scheduler_start(print_a, print_b)) kernel_panic("Scheduler", "thread startup failed");
+    if (!start_process(&builtin_hello_image)) kernel_panic("Process", "hello startup failed");
     scheduler_finish_bootstrap();
 }
 

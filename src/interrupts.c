@@ -1,32 +1,20 @@
 /*
- * Decode CPU exception frames and report fatal faults.
- * Assembly owns entry/exit; this C policy prints diagnostics and halts the kernel.
+ * Decode CPU exception frames and apply kernel or user fault policy.
  */
 
-#include "types.h"
+#include "interrupt_frame.h"
 #include "conio.h"
+#include "process.h"
 
-/*
- * Stack frame passed by exception_common after PUSHAD. PUSHAD stores EDI
- * first at the lowest address, followed by ESI, EBP, its saved ESP, EBX,
- * EDX, ECX, and EAX. The normalized vector/error pair follows, then the
- * processor's EIP, CS, and EFLAGS frame.
- */
+/* The stubs insert vector/error words between registers and the CPU frame. */
 typedef struct ExceptionFrame {
-    uint32_t edi;
-    uint32_t esi;
-    uint32_t ebp;
-    uint32_t saved_esp;
-    uint32_t ebx;
-    uint32_t edx;
-    uint32_t ecx;
-    uint32_t eax;
+    SavedRegisters registers;
     uint32_t vector;
     uint32_t error_code;
-    uint32_t eip;
-    uint32_t cs;
-    uint32_t eflags;
+    InterruptReturn resume;
 } ExceptionFrame;
+
+_Static_assert(__builtin_offsetof(ExceptionFrame, resume) == 56, "exception IRETD offset");
 
 static const char *exception_name(uint32_t vector)
 {
@@ -49,6 +37,11 @@ static const char *exception_name(uint32_t vector)
 void exception_handler(const ExceptionFrame *frame)
 {
     uint32_t fault_address = 0;
+    /* NMI, double fault, and machine check describe system conditions even
+       when the interrupted instruction happened to be in a user process. */
+    bool user_fault = (frame->resume.cs & 3u) == 3u && frame->vector != 2u &&
+                      frame->vector != 8u && frame->vector != 18u &&
+                      process_current_address_space() != 0;
 
     /* Error-code meanings depend on the exception vector. Decode page-fault
        bits only for vector 14, never for an unrelated exception's error word. */
@@ -57,10 +50,11 @@ void exception_handler(const ExceptionFrame *frame)
         __asm__ volatile ("mov %%cr2, %0" : "=r" (fault_address) : : "memory");
     }
 
-    kprintf("Exception %d: %s\n", frame->vector, exception_name(frame->vector));
+    kprintf("%s %d: %s\n", user_fault ? "User fault" : "Exception",
+            frame->vector, exception_name(frame->vector));
     kprintf("Error code: %x\n", frame->error_code);
     kprintf("EIP: %x  CS: %x  EFLAGS: %x\n",
-            frame->eip, frame->cs, frame->eflags);
+            frame->resume.eip, frame->resume.cs, frame->resume.eflags);
 
     if (frame->vector == 14) {
         kprintf("Faulting linear address (CR2): %x\n", fault_address);
@@ -73,8 +67,9 @@ void exception_handler(const ExceptionFrame *frame)
                 (frame->error_code & (1u << 4)) ? "yes" : "no");
     }
 
-    /* There is no recovery policy or scheduler to resume another task yet.
-       CLI prevents the periodic timer from waking this fatal HLT loop. */
+    if (user_fault)
+        process_exit_current();
+
     for (;;) {
         __asm__ volatile ("cli; hlt");
     }

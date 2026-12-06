@@ -64,6 +64,30 @@ bool address_space_create(ProcessAddressSpace *space, const ProcessImage *image)
     return true;
 }
 
+bool address_space_user_readable(const ProcessAddressSpace *space, uint32_t address, uint32_t size)
+{
+    const uint32_t required = PAGING_PRESENT | PAGING_USER;
+    if (!space || !space->directory)
+        return false;
+    if (!size)
+        return true;
+    /* Check by subtraction before deriving the last page, including ranges
+       that would wrap through zero if added in 32-bit arithmetic. */
+    if (address < KERNEL_VIRTUAL_END || address >= USER_STACK_TOP ||
+        size > USER_STACK_TOP - address ||
+        (space->directory[USER_DIRECTORY_INDEX] & required) != required)
+        return false;
+
+    const uint32_t *table = space->directory + PAGING_TABLE_ENTRIES;
+    uint32_t first = (address - KERNEL_VIRTUAL_END) / PAGE_SIZE;
+    uint32_t last = (address - KERNEL_VIRTUAL_END + size - 1u) / PAGE_SIZE;
+    for (uint32_t page = first; page <= last; ++page) {
+        if ((table[page] & required) != required)
+            return false;
+    }
+    return true;
+}
+
 bool address_space_destroy(ProcessAddressSpace *space)
 {
     if (!space || !space->directory)

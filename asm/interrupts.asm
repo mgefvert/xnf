@@ -3,16 +3,16 @@
 ; Builds the IDT, configures the PIC and PIT, and preserves interrupt frames.
 ; -----------------------------------------------------------------------------
 
-; First protected-mode exception path. These handlers run in ring 0 with the
-; flat kernel segments already loaded by protected_mode_entry.
+; Interrupt gates enter ring 0. A ring-3 caller can supply its own segments,
+; so save them and install kernel selectors before entering C.
 
 BITS 32
 
-KERNEL_CODE_SELECTOR equ 0x08
 IDT_ENTRY_COUNT      equ 256
 EXCEPTION_COUNT      equ 32
 IRQ0_VECTOR          equ 0x20
 YIELD_VECTOR         equ 0x30
+SYSCALL_VECTOR       equ 0x80
 PIC_MASTER_COMMAND   equ 0x20
 PIC_MASTER_DATA      equ 0x21
 PIC_SLAVE_COMMAND    equ 0xA0
@@ -26,10 +26,40 @@ PIT_CHANNEL0_DIVISOR equ 11932
 extern _exception_handler
 extern _timer_handler
 extern _scheduler_select
+extern _syscall_handler
 global _interrupts_init
 global _interrupts_enable_and_halt
 
 section .text
+
+; Match SavedRegisters in inc/interrupt_frame.h. Push zero-extended selectors
+; since PUSH of a segment can leave the upper half of the stack word untouched.
+%macro SAVE_CONTEXT 0
+    pushad
+    xor eax, eax
+    mov ax, gs
+    push eax
+    mov ax, fs
+    push eax
+    mov ax, es
+    push eax
+    mov ax, ds
+    push eax
+    mov ax, KERNEL_DATA_SELECTOR
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
+    cld
+%endmacro
+
+%macro RESTORE_CONTEXT 0
+    pop ds
+    pop es
+    pop fs
+    pop gs
+    popad
+%endmacro
 
 ; Exceptions without a processor-pushed error code get a synthetic zero.
 %macro ISR_NO_ERROR 1
@@ -84,8 +114,7 @@ ISR_NO_ERROR 31
 ; IRQ0 has no CPU-pushed error code. Preserve every general register because
 ; this interrupt can arrive between any two instructions in the interrupted code.
 irq0_stub:
-    pushad
-    cld
+    SAVE_CONTEXT
 
     ; Align the stack for the existing 32-bit C ABI before calling the handler.
     mov ebp, esp
@@ -106,29 +135,39 @@ irq0_stub:
     out PIC_MASTER_COMMAND, al
 
     mov esp, ebp
-    popad
+    RESTORE_CONTEXT
     iretd                      ; Restores EIP, CS, and the interrupted EFLAGS/IF.
 
-; Software yield presents exactly the same PUSHAD/IRETD frame as IRQ0, but
+; Software yield presents the same saved-register frame as IRQ0, but
 ; is not a PIC interrupt and must not send an end-of-interrupt command.
 yield_stub:
-    pushad
-    cld
+    SAVE_CONTEXT
     mov ebp, esp
     and esp, 0xFFFFFFF0
     sub esp, 12
     push ebp
     call _scheduler_select
     mov esp, eax
-    popad
+    RESTORE_CONTEXT
+    iretd
+
+; The user-callable interrupt gate keeps IRQs masked for the bounded write.
+; C edits only the return value in the saved frame when the call returns.
+syscall_stub:
+    SAVE_CONTEXT
+    mov ebp, esp
+    and esp, 0xFFFFFFF0
+    sub esp, 12
+    push ebp
+    call _syscall_handler
+    mov esp, ebp
+    RESTORE_CONTEXT
     iretd
 
 ; At entry the normalized stack is vector, error code, EIP, CS, EFLAGS.
-; PUSHAD makes the structure passed to C begin with EDI, ESI, EBP, saved ESP,
-; EBX, EDX, ECX, and EAX. Clear DF before entering C as required by its ABI.
+; SAVE_CONTEXT prefixes the shared register layout before passing it to C.
 exception_common:
-    pushad
-    cld
+    SAVE_CONTEXT
 
     ; Keep a pointer to the saved frame and align the C call site to 16 bytes.
     mov ebp, esp
@@ -140,7 +179,7 @@ exception_common:
     ; The C handler currently halts. These instructions make the common path
     ; well-formed if it is later changed to return.
     mov esp, ebp
-    popad
+    RESTORE_CONTEXT
     add esp, 8                 ; Discard vector and normalized error code.
     iretd
 
@@ -191,6 +230,14 @@ _interrupts_init:
     mov byte [edi + 5], 0x8E
     shr eax, 16
     mov [edi + 6], ax
+
+    mov eax, syscall_stub
+    mov [idt + SYSCALL_VECTOR * 8], ax
+    mov word [idt + SYSCALL_VECTOR * 8 + 2], KERNEL_CODE_SELECTOR
+    mov byte [idt + SYSCALL_VECTOR * 8 + 4], 0
+    mov byte [idt + SYSCALL_VECTOR * 8 + 5], 0xEE ; Present interrupt gate, DPL 3.
+    shr eax, 16
+    mov [idt + SYSCALL_VECTOR * 8 + 6], ax
 
     lidt [idtr]
 

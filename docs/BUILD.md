@@ -38,7 +38,8 @@ the real objects. Both use the same flags. Among those flags:
 | `-Wall -Wextra -Werror` | Treat compiler diagnostics as build failures |
 
 The real link passes the kernel assembly object, the built-in program object,
-and selected kernel C objects.
+and selected kernel C objects. Test images also link the ring-3 probes from
+`tests/kernel/user_preempt.asm` and `tests/kernel/user_syscalls.asm`.
 Adding a file under `src/` or `inc/` regenerates CMake's source/header lists.
 Optional C tests live under `tests/kernel/` and are included only when
 `XNF_BUILD_TESTS=ON`. Those test sources use `-Os` to leave room in the
@@ -84,13 +85,12 @@ kernel's read-only data. The BIOS brings them into RAM with the kernel image.
 The [ProcessImage descriptor](../inc/process_image.h) gives the process loader
 the user entry address, the segment's user address, and its kernel source
 pointer and exact byte count. The address-space loader copies the image to
-private user text pages and supplies a stack. Process startup will use that
-address space when the kernel supports ring-3 execution.
+private user text pages and supplies a stack. `start_process()` sets up a
+ring-3 context on that address space.
 
-The sample uses the planned `int 0x80` ABI. EAX holds the call number.
+The sample uses the `int 0x80` ABI. EAX holds the call number.
 Console write (1) takes the message address in EBX and byte count in ECX.
-Process exit (2) takes the status in EBX. The syscall gate and dispatcher
-are needed before the program can print or exit.
+Process exit (2) takes the status in EBX. See [system calls](INTERRUPTS.md#system-calls).
 
 ## Running
 
@@ -102,8 +102,8 @@ cmake --build cmake-build-debug --target run
 
 Equivalently, launch QEMU with `-drive format=raw,file=PATH_TO_BUILD/xnf.img`.
 The normal image should report memory initialization and paging success, reach
-`Kernel started.`, and continue printing `A` and `B` approximately once per
-second each. XNF assumes the BIOS VGA
+`Kernel started.`, print `Hello from ring 3!` once, and continue printing
+`A` and `B` approximately once per second each. XNF assumes the BIOS VGA
 text mode; see [I/O](IO.md) and
 [interrupts](INTERRUPTS.md).
 
@@ -146,9 +146,11 @@ Object-manager tests use the same heap harness, plus isolated pre-heap and
 invalid-release guests. See [OBJECTS.md](OBJECTS.md).
 
 Scheduler tests use disposable guests for explicit and timer-driven switches,
-runtime creation, repeated stack reclamation, and wait-queue wakeups from
-thread context and IRQ0. The A/B checks also exercise normal startup and the
-idle thread. See
+runtime creation, repeated stack reclamation, wait-queue wakeups, and ring-3
+preemption with return to user code. They also verify invalid syscall
+arguments, user fault handling, and reuse of cleaned-up process slots.
+The A/B checks exercise normal startup, the built-in greeting, and the idle
+thread. See
 [THREADS.md](THREADS.md).
 
 ### Boot checks

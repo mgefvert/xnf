@@ -40,9 +40,10 @@ The technical guides explain current behavior and limitations for any reader.
    A test build additionally runs the PMM ownership self-test.
 6. VMM initializes its virtual arena, then the heap and object manager initialize
    without reserving backing pages. Normal boot enables interrupts, allocates
-   two thread stacks, starts the scheduler, and retires the bootstrap context.
-   Two threads print A and B approximately once per second; idle uses `STI; HLT`
-   while both sleep. Test builds retain the bootstrap idle loop for fixtures.
+   two thread stacks, starts the scheduler, launches the built-in `hello`
+   process, and retires the bootstrap context. The process prints once and
+   exits. Two threads print A and B approximately once per second. Test
+   builds retain the bootstrap idle loop for fixtures.
 
 The order is part of correctness: early C cannot use zero-initialized globals
 before `.bss` is cleared, PMM needs the normalized reservations, and VMM needs
@@ -75,16 +76,18 @@ ownership of either the virtual slot or the physical frame.
 
 ## Current scope
 
-The kernel runs in ring 0 on one CPU with a preemptive scheduler that can create
-workers at runtime and reclaim their stacks when they return. Core shared
-services exclude preemption internally on that CPU. Virtual
+The kernel runs on one CPU with a preemptive scheduler that can create workers
+at runtime and reclaim their stacks when they return. The scheduler can also
+run a built-in image in ring 3 via `start_process()`. Core shared services
+exclude preemption internally on that CPU. Virtual
 addresses below `0x10000000` belong to the kernel. Private user directories
 can map the built-in image and stack above that boundary. This boundary says
 nothing about where the kernel's physical RAM must come from.
 
 VMM can return zeroed, virtually contiguous allocations in units of 4 KiB.
 The heap provides 16-byte-aligned `kmalloc`/`kcalloc` objects and `kfree`, returning
-empty extents to VMM. There is no user process, syscall layer, filesystem, keyboard
-driver, or disk driver beyond the BIOS loader. The PIT generates timer IRQs
+empty extents to VMM. User code can write to the console and exit through
+system calls. Console input, the filesystem, and runtime disk I/O remain future work.
+The PIT generates timer IRQs
 at approximately 100 Hz. Kernel section protection, guard pages, demand paging,
 and SMP synchronization are future work, not implied by the existing paging.

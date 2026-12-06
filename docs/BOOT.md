@@ -60,9 +60,10 @@ later in [memory management](MEMORY.md).
 ## Protected-mode transition
 
 The fast A20 gate at port `0x92` enables address line 20 while leaving its
-reset bit clear. The GDT contains a null descriptor, a flat code descriptor,
-and a flat data descriptor. Selector `0x08` identifies code; `0x10` identifies
-data and stack. Their bases are zero and their limits span 4 GiB.
+reset bit clear. The GDT contains flat code and data descriptors for ring 0
+and ring 3. The kernel uses selectors `0x08` and `0x10`. User contexts use
+`0x1B` and `0x23`, including their ring-3 RPL bits. All four segment bases
+are zero and the limits span 4 GiB.
 
 Assembly loads GDTR, sets CR0.PE, and uses a 32-bit far jump to load the code
 selector. It then loads the data selectors. From here, linked symbols already
@@ -102,5 +103,9 @@ aligns C call sites to 16 bytes where needed and clears the direction flag.
 MinGW decorates C symbols with a leading underscore; declarations of special
 linker symbols use GCC `__asm__` names to bypass that decoration.
 
-Assembly initializes interrupts and calls `kernel_main()`. The subsequent
+After clearing `.bss`, assembly loads a single 32-bit TSS at selector
+`0x28`. The CPU uses its `SS0:ESP0` to enter the kernel on a process's
+supervisor stack. The I/O bitmap starts beyond the TSS limit, so user code
+with IOPL zero has no direct port access. Assembly then initializes
+interrupts and calls `kernel_main()`. The subsequent
 allocator order is described in [OVERVIEW.md](OVERVIEW.md).

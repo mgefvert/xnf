@@ -2,10 +2,12 @@
  * Disposable guest exercises for context switches and thread stack lifetime.
  */
 #include "types.h"
+#include "conio.h"
 #include "scheduler.h"
 #include "irq.h"
 #include "vmm.h"
 #include "pmm.h"
+#include "process.h"
 
 volatile uint32_t scheduler_test_stage;
 volatile uint32_t scheduler_test_error;
@@ -130,27 +132,38 @@ void scheduler_test_preemptive(void)
     for (;;) { }
 }
 
-/* Disposable guest: leave seven frames so the first four-page stack succeeds
-   and the second fails partway through. Keep one loan to make retry possible. */
+/* Leave seven frames so startup fails after its first four-page stack.
+   Release selected loans to repeat that pattern with a process address space
+   and supervisor stack, then retry both operations with enough frames. */
 void scheduler_test_failure(void)
 {
-    uint32_t retained = 0, virtual_before;
+    uint32_t retained[9] = {0}, retained_count = 0, virtual_before;
     (void)irq_save();
     while (pmm_free_pages() > 7u) {
         uint32_t page = pmm_alloc_page();
         if (!page) { scheduler_test_error = 20; break; }
-        if (!retained) retained = page;
+        if (retained_count < 9u) retained[retained_count++] = page;
     }
     virtual_before = vmm_free_page_count();
-    if (!retained || pmm_free_pages() != 7u || scheduler_start(first, second) ||
+    if (retained_count != 9u || pmm_free_pages() != 7u || scheduler_start(first, second) ||
         pmm_free_pages() != 7u || vmm_free_page_count() != virtual_before)
         scheduler_test_error = 21;
-    if (!pmm_free_page(retained) || !scheduler_start(first, second) ||
+    if (!pmm_free_page(retained[0]) || !scheduler_start(first, second) ||
         pmm_free_pages() != 0 || vmm_free_page_count() != virtual_before - 8u)
         scheduler_test_error = 22;
     if (scheduler_create(first) || pmm_free_pages() != 0 ||
         vmm_free_page_count() != virtual_before - 8u)
         scheduler_test_error = 23;
+    for (uint32_t i = 1; i < 8u; ++i) {
+        if (!pmm_free_page(retained[i]))
+            scheduler_test_error = 24;
+    }
+    if (pmm_free_pages() != 7u || start_process(&builtin_hello_image) ||
+        pmm_free_pages() != 7u || vmm_free_page_count() != virtual_before - 8u)
+        scheduler_test_error = 25;
+    if (!pmm_free_page(retained[8]) || !start_process(&builtin_hello_image) ||
+        pmm_free_pages() != 0 || vmm_free_page_count() != virtual_before - 16u)
+        scheduler_test_error = 26;
     scheduler_test_stage = 3;
     for (;;) __asm__ volatile ("cli; hlt");
 }
@@ -234,4 +247,90 @@ void scheduler_test_lifecycle(void)
     if (!scheduler_create(lifecycle_parent))
         scheduler_test_error = 58;
     scheduler_finish_bootstrap();
+}
+
+extern const uint8_t user_preempt_start[], user_preempt_end[];
+
+static void user_test_kernel_worker(void)
+{
+    for (;;) {
+        uint32_t directory;
+        __asm__ volatile ("mov %%cr3, %0" : "=r" (directory) : : "memory");
+        if (directory != paging_directory_physical)
+            scheduler_test_error = 71;
+        ++scheduler_test_counts[0];
+    }
+}
+
+static void user_test_empty_worker(void) { }
+
+void scheduler_test_user(void)
+{
+    uint32_t address = builtin_hello_image.text_address;
+    const ProcessImage image = {
+        .entry = address,
+        .text_address = address,
+        .text_bytes = user_preempt_start,
+        .text_size = (uint32_t)user_preempt_end - (uint32_t)user_preempt_start
+    };
+    if (start_process(&image))
+        scheduler_test_error = 72;
+    __asm__ volatile ("sti" : : : "memory");
+    if (!scheduler_start(user_test_kernel_worker, user_test_empty_worker))
+        scheduler_test_error = 73;
+    /* User EFLAGS.IF must be set independently of the creator's IF. */
+    uint32_t flags = irq_save();
+    if (!start_process(&image))
+        scheduler_test_error = 74;
+    irq_restore(flags);
+    scheduler_test_stage = 8;
+    for (;;) { }
+}
+
+extern const uint8_t user_bad_write_start[], user_bad_write_end[];
+extern const uint8_t user_page_fault_start[], user_page_fault_end[];
+extern const uint8_t user_instruction_fault_start[], user_instruction_fault_end[];
+
+static bool process_cleanup_done(uint32_t physical, uint32_t virtual_pages)
+{
+    uint32_t start = timer_ticks;
+    while (pmm_free_pages() != physical || vmm_free_page_count() != virtual_pages) {
+        if ((uint32_t)(timer_ticks - start) >= 50u)
+            return false;
+        scheduler_yield();
+    }
+    return true;
+}
+
+void scheduler_test_syscalls(void)
+{
+    const uint8_t *starts[] = {user_bad_write_start, user_page_fault_start,
+                               user_instruction_fault_start};
+    const uint8_t *ends[] = {user_bad_write_end, user_page_fault_end,
+                             user_instruction_fault_end};
+    uint32_t physical = pmm_free_pages();
+    uint32_t virtual_pages = vmm_free_page_count();
+    __asm__ volatile ("sti" : : : "memory");
+    if (!scheduler_start(user_test_empty_worker, user_test_empty_worker) ||
+        !process_cleanup_done(physical, virtual_pages))
+        scheduler_test_error = 80;
+
+    /* Go past the slot count, so releasing pages alone cannot pass. */
+    for (uint32_t i = 0; i <= SCHEDULER_MAX_THREADS && !scheduler_test_error; ++i) {
+        if (!start_process(&builtin_hello_image) || !process_cleanup_done(physical, virtual_pages))
+            scheduler_test_error = 81;
+    }
+    /* Leave room on VGA for the lifecycle messages and both fault reports. */
+    clear_screen();
+    for (uint32_t i = 0; i < 3 && !scheduler_test_error; ++i) {
+        ProcessImage image = builtin_hello_image;
+        image.text_bytes = starts[i];
+        image.text_size = (uint32_t)ends[i] - (uint32_t)starts[i];
+        if (!start_process(&image) || !process_cleanup_done(physical, virtual_pages))
+            scheduler_test_error = 82 + i;
+    }
+    if (!start_process(&builtin_hello_image) || !process_cleanup_done(physical, virtual_pages))
+        scheduler_test_error = 85;
+    scheduler_test_stage = 9;
+    for (;;) { }
 }

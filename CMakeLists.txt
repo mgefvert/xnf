@@ -97,6 +97,17 @@ if(XNF_BUILD_TESTS)
     file(GLOB KERNEL_TEST_SOURCES CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/kernel/*.c")
     list(APPEND KERNEL_C_SOURCES ${KERNEL_TEST_SOURCES})
+    foreach(USER_TEST_PROGRAM IN ITEMS user_preempt user_syscalls)
+        set(USER_TEST_ASM "${CMAKE_CURRENT_SOURCE_DIR}/tests/kernel/${USER_TEST_PROGRAM}.asm")
+        set(USER_TEST_OBJECT "${CMAKE_BINARY_DIR}/${USER_TEST_PROGRAM}.obj")
+        add_custom_command(
+            OUTPUT "${USER_TEST_OBJECT}"
+            COMMAND "${NASM_EXECUTABLE}" -f win32 -o "${USER_TEST_OBJECT}" "${USER_TEST_ASM}"
+            DEPENDS "${USER_TEST_ASM}"
+            VERBATIM
+        )
+        list(APPEND USER_TEST_OBJECTS "${USER_TEST_OBJECT}")
+    endforeach()
     # Optimize the test fixtures for size to preserve conventional memory.
     # Kernel sources keep the same flags as the normal build.
     set_source_files_properties(${KERNEL_TEST_SOURCES} PROPERTIES COMPILE_OPTIONS "-Os")
@@ -163,6 +174,7 @@ add_custom_command(
         -o "${KERNEL_LINKED_EXE}"
         "${KERNEL_ASM_OBJECT}"
         "${BUILTIN_PROGRAM_OBJECT}"
+        ${USER_TEST_OBJECTS}
         ${KERNEL_C_OBJECTS}
     COMMAND "${KERNEL_OBJCOPY}"
         --change-addresses -0x10000
@@ -172,6 +184,7 @@ add_custom_command(
     DEPENDS
         "${KERNEL_ASM_OBJECT}"
         "${BUILTIN_PROGRAM_OBJECT}"
+        ${USER_TEST_OBJECTS}
         ${KERNEL_C_OBJECTS}
         "${CMAKE_CURRENT_SOURCE_DIR}/kernel.ld"
     VERBATIM

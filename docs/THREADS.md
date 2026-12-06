@@ -1,6 +1,6 @@
-# Experimental kernel threads
+# Kernel threads and user contexts
 
-XNF has a single-CPU ring-0 scheduler. Normal boot starts two demonstration
+XNF has a single-CPU scheduler. Normal boot starts two demonstration
 threads after memory and object initialization. One prints `A` and the other
 prints `B`, each then sleeping for 100 ticks, approximately one second. Output
 order is not guaranteed. Test builds instead retain the bootstrap idle loop so
@@ -23,16 +23,25 @@ after startup. There are eight worker slots, including the startup pair.
 Bootstrap and idle have separate contexts. Creation allocates a zeroed 16 KiB
 VMM stack and publishes the completed frame under a preemption guard. It returns
 false for a null entry, inactive scheduler, full worker table, or stack allocation
-failure. Workers created by either API inherit the caller's IF. With IRQs enabled,
-a worker can run before the creation call returns.
+failure. Kernel workers created by either API inherit the caller's IF. With
+IRQs enabled, a worker can run before the creation call returns.
+
+`start_process(image)` in [inc/process.h](../inc/process.h) takes a
+kernel-resident image after scheduler startup. It uses the same worker slots
+and allocates a private address space and 16 KiB supervisor stack. It rolls
+back the address space if the supervisor stack allocation fails, and only
+publishes a runnable context once both are ready. Processes begin in ring 3
+with IF set and IOPL zero. Normal boot starts the built-in `hello` program
+alongside the two demonstration workers.
 
 The bootstrap context retains its existing stack and can also sleep. Normal
 boot calls `scheduler_finish_bootstrap()` after startup, permanently removing
 that context from scheduling. It requires enabled IRQs and no preemption guard;
 it does not return. The existing assembly halt is a fallback if `kernel_main`
-ever returns. All ordinary contexts share the same address space and have
-equal priority. A separate idle context uses a permanent 4 KiB stack inside the
-validated kernel extent.
+ever returns. All ordinary contexts have equal priority. Kernel workers
+use the bootstrap directory, and process contexts use their own directories
+with shared supervisor mappings. A separate idle context uses a permanent
+4 KiB stack inside the validated kernel extent.
 
 Returning from a worker entry ends the thread. Return outside preemption guards
 after releasing any resources owned by the entry. With IRQs masked, the exit path
@@ -41,7 +50,14 @@ permanent stack so it can release the worker's stack through VMM in normal
 context. Only then does idle make the worker slot reusable and yield. If no
 ordinary context is ready, idle continues halting between IRQs. Bootstrap
 retirement leaves the original boot stack in the reserved kernel extent.
-Joining, canceling other threads, and stack guard pages remain future work.
+A process leaves through the exit syscall or a user fault. Idle switches
+to the bootstrap CR3 before releasing the process address space and kernel
+stack, then clears the slot. Joining, canceling other threads, and kernel
+stack guard pages remain future work.
+
+The console prints `[process N] started` when setup succeeds and
+`[process N] exited` after cleanup, including after a user fault. The number
+is the scheduler slot and can be reused.
 
 ## Switching
 
@@ -67,15 +83,17 @@ The scheduler selects idle when no ordinary context is ready or when a worker
 stack needs reclamation. Its `STI; HLT` loop wakes on an IRQ, and the scheduler
 switches to a ready context when its deadline arrives.
 
-The saved frame consists of PUSHAD's eight 32-bit words followed by the CPU's
-same-privilege EIP, CS, and EFLAGS. The scheduler stores its stack pointer and
-assembly restores the chosen frame with POPAD and IRETD. The artificial frame
-on a new stack enters an assembly trampoline, which aligns the C call and
-invokes the thread's entry. IRETD restores the interrupted IF and DF, while
-the interrupt stubs clear DF before C. The flat ring-0 segment registers and
-address space are shared. Floating-point, MMX and SIMD state are not saved;
-thread code must not use them. TSS, privilege transitions, user stacks, and
-per-process address spaces are outside this milestone.
+The saved frame contains the segment selectors and PUSHAD registers followed
+by EIP, CS, and EFLAGS. A ring-3 frame also carries the user ESP and SS.
+With IF clear, scheduling updates CR3 and the TSS's ESP0 for the selected
+process before assembly restores its frame. Shared supervisor mappings keep
+the dispatcher and both kernel stacks reachable across the CR3 change.
+The first kernel-worker frame enters an assembly trampoline. The first
+process frame returns directly to the image entry and user stack with IRETD.
+The stub establishes kernel selectors and clears DF before calling C, then
+restores the interrupted segments, IF and DF. Floating-point, MMX and SIMD
+state are outside the saved context and must be avoided by the current
+workers and built-in user fixtures.
 
 ## Wait queues
 
@@ -133,12 +151,18 @@ concurrent allocator/object/console work, destructors that sleep, tick wrap,
 all threads sleeping, idle, and wakeup. Lifecycle guests repeatedly fill and drain
 the worker table, verify stack unmapping and restoration of physical and virtual
 page counts, and check that idle reclaims the last worker after bootstrap
-retirement. A memory-pressure guest forces the second startup stack allocation
-to fail, verifies rollback and retry, and checks runtime creation under exhaustion.
+retirement. A memory-pressure guest verifies rollback and retry when the second
+startup stack or a process supervisor stack fails to allocate, and checks
+runtime creation under exhaustion.
 Wait-queue guests cover events published before waiting, FIFO wakeup,
 rechecking after a wake with no data, and IRQ0 pending during the condition
 check. The IRQ producer verifies that the waiter was visible when it delivered
-the event.
+the event. The ring-3 fixture checks its stack, selectors and flags while it
+runs. QEMU must show repeated timer IRQs from the user instruction range under
+the private CR3, with kernel execution under the bootstrap CR3 between them.
+Syscall fixtures check rejected ranges, recovery after two user faults, and
+repeated process cleanup. The host compares the full PMM and VMM ownership
+bitmaps before and after the run.
 Expected test artifacts remain in the build directory.
 
 `python tests/ab_qemu.py --build cmake-build-debug` checks normal A/B startup

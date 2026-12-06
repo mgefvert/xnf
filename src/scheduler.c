@@ -1,8 +1,12 @@
 /*
- * Round-robin scheduler for bootstrap and kernel threads with owned stacks.
- * Interrupt assembly owns frame entry/exit; all contexts share one address space.
+ * Round-robin scheduler for kernel threads and single-threaded user processes.
+ * Interrupt assembly restores frames and installs the selected CPU context.
  */
 #include <stddef.h>
+#include "address_space.h"
+#include "conio.h"
+#include "interrupt_frame.h"
+#include "process.h"
 #include "scheduler.h"
 #include "irq.h"
 #include "vmm.h"
@@ -11,17 +15,24 @@
 
 #define THREAD_COUNT (1u + SCHEDULER_MAX_THREADS)
 #define STACK_PAGES 4u
-#define STACK_BYTES (STACK_PAGES * 4096u)
+#define STACK_BYTES (STACK_PAGES * PAGE_SIZE)
 #define INTERRUPT_FLAG 0x200u
+#define INITIAL_EFLAGS 0x2u
+/* GDT selectors from asm/kernel.asm, with RPL 3 for the user pair. */
+#define KERNEL_CODE 0x08u
+#define KERNEL_DATA 0x10u
+#define USER_CODE 0x1Bu
+#define USER_DATA 0x23u
 
-/* Must match PUSHAD followed by the same-privilege CPU IRETD frame. POPAD
-   ignores saved_esp; IRETD leaves ESP immediately above this structure. */
-typedef struct ThreadFrame {
-    uint32_t edi, esi, ebp, saved_esp, ebx, edx, ecx, eax;
-    uint32_t eip, cs, eflags;
-} ThreadFrame;
-typedef char frame_size_check[sizeof(ThreadFrame) == 44 ? 1 : -1];
-typedef char frame_eip_check[__builtin_offsetof(ThreadFrame, eip) == 32 ? 1 : -1];
+typedef InterruptFrame ThreadFrame;
+
+typedef struct UserThreadFrame {
+    ThreadFrame frame;
+    uint32_t esp, ss;
+} UserThreadFrame;
+
+_Static_assert(__builtin_offsetof(UserThreadFrame, esp) == 60, "user ESP offset");
+_Static_assert(sizeof(UserThreadFrame) == 68, "user frame size");
 
 typedef enum ThreadState {
     THREAD_FREE,
@@ -37,6 +48,7 @@ typedef struct Thread {
     void *stack;
     uint32_t wake_tick;
     struct Thread *wait_next;
+    ProcessAddressSpace space;
     ThreadState state;
 } Thread;
 
@@ -52,8 +64,19 @@ static bool reschedule_pending;
 static bool bootstrap_finished;
 
 extern void scheduler_thread_entry(void);
+extern void scheduler_switch_context(uint32_t directory_physical, uint32_t kernel_stack_top);
 extern void interrupts_enable_and_halt(void);
 extern volatile uint32_t timer_ticks;
+
+/* Called before a new process can run, or while the idle reaper is pinned. */
+static void log_process_event(const Thread *thread, const char *event)
+{
+    unsigned int column, row;
+    kgetcursor(&column, &row);
+    if (column != 0)
+        kputc('\n');
+    kprintf("[process %d] %s\n", (int)(thread - threads), event);
+}
 
 static void idle_thread(void)
 {
@@ -68,7 +91,12 @@ static void idle_thread(void)
         /* The selector keeps this context running until the pending exit is
            cleared. VMM runs here in thread context on the permanent stack. */
         irq_restore(flags);
+        bool process = exited->space.directory != NULL;
+        if (process && !address_space_destroy(&exited->space))
+            kernel_panic("Scheduler", "process reclamation failed");
         if (!vmm_free_pages(exited->stack)) kernel_panic("Scheduler", "stack reclamation failed");
+        if (process)
+            log_process_event(exited, "exited");
         flags = irq_save();
         *exited = (Thread){0};
         exited = NULL;
@@ -83,11 +111,12 @@ static void prepare_thread(Thread *thread, void *stack, KernelThreadEntry entry,
     /* VMM and .bss supply zeroed stacks. Place the artificial frame at the
        high end so the first IRETD exposes an aligned, empty downward stack. */
     ThreadFrame *frame = (ThreadFrame *)((uint8_t *)stack + stack_bytes - sizeof(ThreadFrame));
-    frame->eip = (uint32_t)scheduler_thread_entry;
-    frame->cs = 0x08u;
+    frame->registers.ds = frame->registers.es = frame->registers.fs = frame->registers.gs = KERNEL_DATA;
+    frame->resume.eip = (uint32_t)scheduler_thread_entry;
+    frame->resume.cs = KERNEL_CODE;
     /* EFLAGS bit 1 is reserved and always set. New threads inherit only IF;
        in particular they begin with DF clear and do not inherit debug flags. */
-    frame->eflags = 0x2u | (flags & INTERRUPT_FLAG);
+    frame->resume.eflags = INITIAL_EFLAGS | (flags & INTERRUPT_FLAG);
     thread->frame = frame;
     thread->entry = entry;
     thread->stack = stack;
@@ -127,26 +156,85 @@ bool scheduler_start(KernelThreadEntry first, KernelThreadEntry second)
     return true;
 }
 
+/* The caller holds a preemption guard until publication or rollback. */
+static Thread *find_free_thread(void)
+{
+    if (active) {
+        for (uint32_t slot = 1; slot < THREAD_COUNT; ++slot) {
+            if (threads[slot].state == THREAD_FREE)
+                return &threads[slot];
+        }
+    }
+    return NULL;
+}
+
 bool scheduler_create(KernelThreadEntry entry)
 {
-    uint32_t flags, slot;
-    bool created = false;
+    uint32_t flags;
     if (!entry) return false;
-
+    __asm__ volatile ("pushfl; popl %0" : "=r" (flags));
     /* Keep the slot search, stack allocation and frame publication together.
        IRQ0 can still deliver ticks when the caller has interrupts enabled. */
     preempt_disable();
-    if (active) {
-        __asm__ volatile ("pushfl; popl %0" : "=r" (flags));
-        for (slot = 1; slot < THREAD_COUNT; ++slot) {
-            if (threads[slot].state == THREAD_FREE) {
-                created = create_thread(&threads[slot], entry, flags);
-                break;
-            }
-        }
-    }
+    Thread *thread = find_free_thread();
+    bool created = thread && create_thread(thread, entry, flags);
     preempt_enable();
     return created;
+}
+
+static bool create_process(Thread *thread, const ProcessImage *image)
+{
+    if (!address_space_create(&thread->space, image))
+        return false;
+    void *stack = vmm_alloc_pages(STACK_PAGES);
+    if (!stack) {
+        if (!address_space_destroy(&thread->space))
+            kernel_panic("Scheduler", "process startup rollback failed");
+        return false;
+    }
+
+    /* IRETD consumes the privilege tail and starts on the user stack. IF is
+       set even for an IRQ-masked creator. IOPL and all other flags stay zero. */
+    UserThreadFrame *frame = (UserThreadFrame *)((uint8_t *)stack + STACK_BYTES) - 1;
+    SavedRegisters *registers = &frame->frame.registers;
+    registers->ds = registers->es = registers->fs = registers->gs = USER_DATA;
+    frame->frame.resume = (InterruptReturn){thread->space.entry, USER_CODE,
+                                             INITIAL_EFLAGS | INTERRUPT_FLAG};
+    frame->esp = thread->space.stack_top;
+    frame->ss = USER_DATA;
+    thread->frame = &frame->frame;
+    thread->stack = stack;
+    thread->state = THREAD_READY;
+    return true;
+}
+
+bool start_process(const ProcessImage *image)
+{
+    preempt_disable();
+    Thread *thread = find_free_thread();
+    bool created = thread && create_process(thread, image);
+    if (created)
+        log_process_event(thread, "started");
+    preempt_enable();
+    return created;
+}
+
+const ProcessAddressSpace *process_current_address_space(void)
+{
+    return active && current->space.directory ? &current->space : NULL;
+}
+
+static ThreadFrame *select_thread(Thread *thread)
+{
+    if (thread != current) {
+        current = thread;
+        uint32_t directory = thread->space.directory_physical;
+        if (directory)
+            scheduler_switch_context(directory, (uint32_t)thread->stack + STACK_BYTES);
+        else
+            scheduler_switch_context(paging_directory_physical, 0);
+    }
+    return thread->frame;
 }
 
 /* Called only from interrupt gates with IF clear. Before startup, return the
@@ -161,10 +249,8 @@ ThreadFrame *scheduler_select(ThreadFrame *frame)
     }
     reschedule_pending = false;
     current->frame = frame;
-    if (exited) {
-        current = &idle;
-        return current->frame;
-    }
+    if (exited)
+        return select_thread(&idle);
 
     now = timer_ticks;
     for (i = 0; i < THREAD_COUNT; ++i) {
@@ -177,13 +263,10 @@ ThreadFrame *scheduler_select(ThreadFrame *frame)
         Thread *candidate = &threads[next_candidate];
         next_candidate = (next_candidate + 1u) % THREAD_COUNT;
         if (candidate->state == THREAD_READY &&
-            (candidate != &threads[0] || !bootstrap_finished)) {
-            current = candidate;
-            return current->frame;
-        }
+            (candidate != &threads[0] || !bootstrap_finished))
+            return select_thread(candidate);
     }
-    current = &idle;
-    return current->frame;
+    return select_thread(&idle);
 }
 
 /* Called by the outermost preemption-enable with IRQs masked. */
@@ -266,14 +349,26 @@ void scheduler_finish_bootstrap(void)
 
 /* The software interrupt leaves this stack live until it restores idle's
    frame. Only idle may release the stack once it has taken over. */
-void __attribute__((noreturn)) scheduler_run_current(void)
+static void __attribute__((noreturn)) exit_current(void)
 {
-    current->entry();
     (void)irq_save();
-    if (current == &idle || preempt_disabled())
+    if (!active || current == &threads[0] || current == &idle || preempt_disabled())
         kernel_panic("Scheduler", "invalid thread exit");
     current->state = THREAD_EXITED;
     exited = current;
     scheduler_yield();
     kernel_panic("Scheduler", "exited thread resumed");
+}
+
+void process_exit_current(void)
+{
+    if (!process_current_address_space())
+        kernel_panic("Scheduler", "process exit without a user context");
+    exit_current();
+}
+
+void __attribute__((noreturn)) scheduler_run_current(void)
+{
+    current->entry();
+    exit_current();
 }

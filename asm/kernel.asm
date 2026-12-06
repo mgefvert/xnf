@@ -16,6 +16,8 @@ KERNEL_LOAD_ADDRESS equ 0x10000
 NULL_SELECTOR        equ 0x00
 KERNEL_CODE_SELECTOR equ 0x08
 KERNEL_DATA_SELECTOR equ 0x10
+TSS_SELECTOR         equ 0x28
+TSS_BYTES            equ 104
 
 E820_FUNCTION    equ 0xE820
 E820_SIGNATURE   equ 0x534D4150
@@ -77,7 +79,7 @@ start:
     and al, 11111110b
     out 0x92, al
 
-    ; Flat ring-0 GDT: null, 32-bit code, and 32-bit data descriptors.
+    ; Load the flat GDT; protected-mode startup initializes the TSS.
     lgdt [RM_OFFSET(gdtr)]
 
     mov eax, cr0
@@ -248,6 +250,15 @@ gdt_data:
     db 10010010b               ; Present, ring 0, data, writable.
     db 11001111b               ; 4 KiB granularity, 32-bit, limit bits 16..19.
     db 0x00                    ; Base bits 24..31.
+gdt_user_code:
+    ; Flat code and data at DPL 3, selected as 0x1B and 0x23 with RPL 3.
+    dq 0x00CFFA000000FFFF
+gdt_user_data:
+    dq 0x00CFF2000000FFFF
+gdt_tss:
+    dw TSS_BYTES - 1           ; Byte-granular limit of a 32-bit TSS.
+    dw 0                       ; Base filled by tss_init after clearing .bss.
+    db 0, 0x89, 0, 0          ; Present, DPL 0, available 32-bit TSS.
 gdt_end:
 
 gdtr:
@@ -281,6 +292,7 @@ protected_mode_entry:
     ; Only .bss is cleared; the final stack is reserved but need not be zeroed.
     rep stosb
 
+    call tss_init
     call _interrupts_init
     call _kernel_main
 

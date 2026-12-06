@@ -54,6 +54,10 @@ def run_case(environment, ram):
             text = raw.split('Kernel started.', 1)[1]
             assert not any(word in raw for word in ('panic', 'Exception', 'failed')), raw
             assert guest.read(symbols['_bootstrap_finished'], 1, f'{label}-bootstrap') == b'\x01'
+            if label == 'final':
+                assert text.count('Hello from ring 3!') == 1, raw
+                assert re.search(r'\[process (\d+)\] started.*Hello from ring 3!'
+                                 r'.*\[process \1\] exited', text), raw
             return guest.value('_timer_ticks'), text.count('A'), text.count('B')
 
         ticks, before_a, before_b = snapshot('initial')

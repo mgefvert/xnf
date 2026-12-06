@@ -79,6 +79,15 @@ helpers. Decimal conversion collects remainders in reverse, then prints them
 backward. Signed conversion computes magnitude with unsigned subtraction so
 `INT_MIN` does not cause signed-negation overflow.
 
+## User console output
+
+`int 0x80` with EAX set to 1 writes a counted buffer. EBX holds the user
+address and ECX holds the length, up to 256 bytes. The kernel verifies the
+entire range before writing to VGA, including every page a buffer crosses.
+EAX returns the number of bytes written, `-14` for an invalid address, or
+`-22` for an oversized request. A zero-length request returns zero without
+reading EBX. Output uses the same cursor and scrolling behavior as `kputc`.
+
 ## Execution context and failures
 
 Each public console call excludes thread switches for its complete operation;
