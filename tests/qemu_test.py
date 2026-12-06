@@ -22,8 +22,8 @@ class TestEnvironment:
     def __init__(self, build, cache, gdb, symbols):
         self.build, self.cache, self.gdb, self.symbols = build, cache, gdb, symbols
 
-    def guest(self, name, ram, port=None, cpu=None):
-        return Guest(self, name, ram, port, cpu)
+    def guest(self, name, ram, port=None, cpu=None, *, disk_image=None):
+        return Guest(self, name, ram, port, cpu, disk_image=disk_image)
 
 
 def configure(description, require_tests=True):
@@ -55,15 +55,16 @@ def configure(description, require_tests=True):
 
 
 class Guest:
-    def __init__(self, environment, name, ram, port=None, cpu=None):
+    def __init__(self, environment, name, ram, port=None, cpu=None, *, disk_image=None):
         self.environment = environment
         build, cache = environment.build, environment.cache
         self.name = name
         # Start paused so GDB can install probes before any guest code runs.
         # Disable reboot/shutdown to leave fatal state inspectable, and record
         # interrupts/resets even though there is no visible emulator window.
+        image = disk_image if disk_image is not None else build / 'xnf.img'
         command = [cache['QEMU_EXECUTABLE'], '-m', str(ram), '-drive',
-                   f'format=raw,file={build / "xnf.img"}', '-display', 'none',
+                   f'format=raw,file={image}', '-display', 'none',
                    '-serial', 'none', '-monitor', 'none', '-qmp', 'stdio', '-S',
                    '-no-reboot', '-no-shutdown', '-d', 'int,cpu_reset',
                    '-D', str(build / f'{name}-qemu.log')]

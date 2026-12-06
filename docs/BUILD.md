@@ -41,8 +41,8 @@ The real link passes the kernel assembly object, the built-in program object,
 and selected kernel C objects.
 Adding a file under `src/` or `inc/` regenerates CMake's source/header lists.
 Optional C tests live under `tests/kernel/` and are included only when
-`XNF_BUILD_TESTS=ON`. Those test sources use `-Os` to leave room within the
-127-sector BIOS loader limit; kernel sources retain the normal flags. The CLion
+`XNF_BUILD_TESTS=ON`. Those test sources use `-Os` to leave room in the
+conventional-memory footprint. Kernel sources retain the normal flags. The CLion
 code model uses the same per-source flags. Test functions stay outside normal
 allocator headers.
 
@@ -52,8 +52,8 @@ allocator headers.
    `interrupts.asm`, and `threads.asm` after switching to `BITS 32`; all must remain
    explicit custom-command dependencies.
 2. Compile the freestanding C files, build the user image described below, and
-   link with `kernel.ld`. The kernel assembly entry object comes first so the
-   first image byte is the real-mode entry.
+   link with `kernel.ld`. The `.boot` section comes first and keeps the real-mode
+   entry and temporary stack in the initial 64 KiB segment.
 3. MinGW's PE-oriented linker produces an intermediate `kernel_linked.exe`
    whose section addresses match physical placement. It is a symbol source
    for tests, not a Windows program to launch.
@@ -62,10 +62,11 @@ allocator headers.
    references inside the code. `.bss` and the final stack consume RAM, not
    bytes in this flat file.
 5. `cmake/PrepareKernel.cmake` rounds the file size upward to 512-byte sectors,
-   checks the 127-sector loader limit, and produces `kernel.padded.bin` and
-   `kernel_sectors.inc`. NASM generates any required zero padding.
-6. Assemble `asm/boot.asm` with the generated include, embedding the actual
-   kernel sector count in its DAP.
+   checks that the padded load fits below `0xA0000`, and produces
+   `kernel.padded.bin` and `kernel_sectors.inc`. NASM generates any required
+   zero padding.
+6. Assemble `asm/boot.asm` with the generated include. The loader uses the total
+   sector count to issue successive BIOS reads of up to 64 sectors.
 7. `cmake/CreateDiskImage.cmake` checks sizes and concatenates the 512-byte
    boot sector and padded kernel into `xnf.img`: boot is LBA 0, kernel LBA 1.
 
@@ -152,7 +153,10 @@ idle thread. See
 
 ### Boot checks
 
-The boot suite requires GDB. It checks ordinary 128/512 MiB boots, rejection
+The boot suite requires GDB. It builds a separate disk with at least 197 kernel
+sectors, compares every padded byte in RAM at the kernel entry breakpoint, and
+verifies that initialization and timer ticks follow. It also checks ordinary
+128/512 MiB boots, rejection
 of 486/Pentium CPUs, the real legacy-response normalization branch, and
 disabled reservations. Rejected reserved `.bss`/stack, gapped, disabled-RAM,
 and overflowing layouts must leave sentinel bytes throughout `.bss` and the

@@ -4,7 +4,7 @@
 ; -----------------------------------------------------------------------------
 
 BITS 16
-section .text
+section .boot code align=16
 
 KERNEL_LOAD_ADDRESS equ 0x10000
 
@@ -40,9 +40,7 @@ start:
     mov ss, ax
     ; The temporary stack is part of the BIOS-loaded image, not unvalidated
     ; .bss or the final stack. It also serves the first protected-mode C call.
-    mov eax, boot_stack_top
-    sub eax, KERNEL_LOAD_ADDRESS
-    mov sp, ax
+    mov sp, RM_OFFSET(boot_stack_top)
 
     ; Require i686 (Pentium Pro or later), matching C's -march=i686. Test for
     ; CPUID before using it; CR4 and supervisor write protection are required.
@@ -291,11 +289,12 @@ protected_mode_entry:
     hlt
     jmp .halt
 
-%include "paging.asm"
-%include "interrupts.asm"
-%include "threads.asm"
-
-section .data
+; Keep the temporary stack in the entry section so growing .text or .data
+; cannot move it beyond the real-mode stack segment.
 align 16, db 0
 boot_stack: times 2048 db 0
 boot_stack_top:
+
+%include "paging.asm"
+%include "interrupts.asm"
+%include "threads.asm"

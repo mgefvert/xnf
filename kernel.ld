@@ -9,10 +9,15 @@ SECTIONS
     . = 0x10000;
     __kernel_start = .;
 
+    .boot :
+    {
+        KEEP(*(.boot))
+    }
+    /* The real-mode entry, BIOS data and temporary stack use 16-bit offsets. */
+    ASSERT(SIZEOF(.boot) < 0x10000, "kernel entry exceeds its real-mode segment")
+
     .text :
     {
-        /* Kernel assembly is linked first so its real-mode entry is the first
-           byte the BIOS loads. These wildcards also collect GCC subsections. */
         *(.text)
         *(.text.*)
         *(.text$*)

@@ -97,9 +97,8 @@ if(XNF_BUILD_TESTS)
     file(GLOB KERNEL_TEST_SOURCES CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/kernel/*.c")
     list(APPEND KERNEL_C_SOURCES ${KERNEL_TEST_SOURCES})
-    # Test fixtures are numerous; optimize just these sources for size so the
-    # test image stays within the BIOS loader's 127-sector limit. The real
-    # kernel keeps the same flags as the normal build.
+    # Optimize the test fixtures for size to preserve conventional memory.
+    # Kernel sources keep the same flags as the normal build.
     set_source_files_properties(${KERNEL_TEST_SOURCES} PROPERTIES COMPILE_OPTIONS "-Os")
 endif()
 file(GLOB KERNEL_HEADERS CONFIGURE_DEPENDS
@@ -195,7 +194,7 @@ add_custom_command(
 
 add_custom_command(
     OUTPUT "${BOOT_BIN}"
-    # Reassemble when the count changes: the boot DAP embeds that exact count.
+    # Reassemble when the count changes: the loader embeds the total to read.
     COMMAND "${NASM_EXECUTABLE}"
         -f bin
         "-I${CMAKE_BINARY_DIR}/"

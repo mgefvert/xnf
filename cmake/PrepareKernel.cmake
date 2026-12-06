@@ -1,6 +1,6 @@
 # -----------------------------------------------------------------------------
 # Pad the linked kernel to whole BIOS sectors and publish its sector count.
-# Enforces the boot loader limit before NASM assembles the dependent boot sector.
+# Enforces the conventional-memory load window before assembling the boot sector.
 # -----------------------------------------------------------------------------
 
 if(NOT DEFINED KERNEL_INPUT OR NOT DEFINED KERNEL_PADDED OR NOT DEFINED KERNEL_INCLUDE OR NOT DEFINED NASM_EXECUTABLE)
@@ -12,11 +12,12 @@ if(KERNEL_SIZE LESS 1)
     message(FATAL_ERROR "kernel.bin is empty")
 endif()
 
-# Ceiling division includes a final partial sector. The BIOS one-request
-# limit is 127 sectors, which also stays inside the 64 KiB segment buffer.
+# Ceiling division includes a final partial sector. The loader starts at
+# 0x10000 and its final padded sector must end below the VGA aperture.
 math(EXPR KERNEL_SECTORS "(${KERNEL_SIZE} + 511) / 512")
-if(KERNEL_SECTORS GREATER 127)
-    message(FATAL_ERROR "kernel.bin is ${KERNEL_SIZE} bytes (${KERNEL_SECTORS} sectors); the one-request BIOS loader limit is 127 sectors")
+math(EXPR MAX_SECTORS "(0xA0000 - 0x10000) / 512")
+if(KERNEL_SECTORS GREATER MAX_SECTORS)
+    message(FATAL_ERROR "kernel.bin is ${KERNEL_SIZE} bytes (${KERNEL_SECTORS} sectors); the BIOS load window fits ${MAX_SECTORS} sectors")
 endif()
 
 math(EXPR PAD_BYTES "(${KERNEL_SECTORS} * 512) - ${KERNEL_SIZE}")

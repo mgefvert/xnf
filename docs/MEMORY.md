@@ -140,7 +140,8 @@ an extent reaching beyond the start of the VGA aperture at `0xA0000`;
 the early check and memblock additionally require the complete extent to be
 E820-available RAM, so an earlier firmware reservation stops initialization
 before `.bss` is touched. `.bss` does not add bytes to the BIOS-loaded image.
-Executable/data growth is still subject to the existing 127-sector loader limit.
+Executable/data growth uses part of the same conventional-memory footprint.
+The BIOS loader reads that image in chunks.
 
 Activation sets CR0.PG and CR0.WP, loads CR3, and clears CR4.PAE/PSE. WP makes
 supervisor writes honor read-only page permissions. The i686 baseline provides

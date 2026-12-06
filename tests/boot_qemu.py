@@ -1,9 +1,10 @@
-"""Validate ordinary boots and pre-.bss safety: python tests/boot_qemu.py --build cmake-build-debug.
+"""Validate chunked loading and pre-.bss safety: python tests/boot_qemu.py --build cmake-build-debug.
 
-GDB is required for early E820 fixtures and legacy-response normalization.
+GDB is required for the loader byte check and early E820 fixtures.
 Run against both ordinary and XNF_BUILD_TESTS builds. Artifacts stay in build.
 """
 import re
+from pathlib import Path
 import socket
 import struct
 import subprocess
@@ -14,18 +15,58 @@ sys.dont_write_bytecode = True
 from qemu_test import configure, HIDDEN
 
 
-def run_case(name, ram=128, cpu=None, fixture=None, reject=False, legacy=False):
+def make_large_image():
+    source = Path(__file__).resolve().parents[1]
+    fixture_dir = build / 'boot-multichunk'
+    fixture_dir.mkdir(exist_ok=True)
+    kernel = fixture_dir / 'kernel.bin'
+    padded = fixture_dir / 'kernel.padded.bin'
+    sector_include = fixture_dir / 'kernel_sectors.inc'
+    boot = fixture_dir / 'boot.bin'
+    image = fixture_dir / 'xnf.img'
+    payload = (build / 'kernel.bin').read_bytes()
+
+    # Force four reads, including a short final read with sector padding.
+    # Vary the pattern by sector and byte so an incorrect LBA or destination
+    # cannot appear correct. These extra bytes are checked before kernel entry.
+    minimum_bytes = 197 * 512 - 19
+    payload += bytes((offset // 512 * 31 + offset) & 0xff
+                     for offset in range(len(payload), minimum_bytes))
+    kernel.write_bytes(payload)
+    cmake = environment.cache['CMAKE_COMMAND']
+    nasm = environment.cache['NASM_EXECUTABLE']
+    subprocess.run([cmake, f'-DKERNEL_INPUT={kernel}', f'-DKERNEL_PADDED={padded}',
+                    f'-DKERNEL_INCLUDE={sector_include}', f'-DNASM_EXECUTABLE={nasm}',
+                    '-P', str(source / 'cmake/PrepareKernel.cmake')],
+                   cwd=fixture_dir, check=True)
+    subprocess.run([nasm, '-f', 'bin', '-o', str(boot), str(source / 'asm/boot.asm')],
+                   cwd=fixture_dir, check=True)
+    subprocess.run([cmake, f'-DBOOT_BIN={boot}', f'-DKERNEL_PADDED={padded}', f'-DDISK_IMAGE={image}',
+                    '-P', str(source / 'cmake/CreateDiskImage.cmake')],
+                   cwd=fixture_dir, check=True)
+    return image, padded.read_bytes()
+
+
+def run_case(name, ram=128, cpu=None, fixture=None, reject=False, legacy=False,
+             disk_image=None, expected_kernel=None):
     port = None
-    if fixture is not None or legacy:
+    if fixture is not None or legacy or expected_kernel is not None:
         with socket.socket() as endpoint:
             endpoint.bind(('127.0.0.1', 0))
             port = endpoint.getsockname()[1]
-    guest = environment.guest(name, ram, port, cpu)
+    guest = environment.guest(name, ram, port, cpu, disk_image=disk_image)
     try:
         if port:
             lines = ['set pagination off', 'set confirm off', 'set architecture i386',
                      f'target remote 127.0.0.1:{port}']
-            if legacy:
+            if expected_kernel is not None:
+                # Snapshot at the loader's far jump, before real-mode setup
+                # can modify memory or the kernel can clear its .bss.
+                start = symbols['__kernel_start']
+                dump = f'{name}-loaded.bin'
+                lines += [f'hbreak *{start:#x}', 'continue', 'delete breakpoints',
+                          f'dump binary memory {dump} {start:#x} {start + len(expected_kernel):#x}']
+            elif legacy:
                 # Stop after a valid BIOS reply but before its size branch.
                 # Force a legacy response so the real assembly normalization
                 # runs, rather than merely injecting already-normalized data.
@@ -57,17 +98,26 @@ def run_case(name, ram=128, cpu=None, fixture=None, reject=False, legacy=False):
                                     creationflags=HIDDEN)
             (build / f'{name}-gdb.log').write_text(result.stdout + result.stderr)
             assert result.returncode == 0, result
+            if expected_kernel is not None:
+                assert (build / dump).read_bytes() == expected_kernel, 'loaded image differs from disk'
         else:
             guest.qmp('cont')
-        time.sleep(1)
-        guest.qmp('stop')
-        raw = guest.read(0xb8000, 4000, 'vga')[::2].decode('ascii')
-        screen = '\n'.join(raw[i:i + 80].rstrip() for i in range(0, 2000, 80))
+        expected = ('Boot memory panic:' if reject else
+                    'Unsupported CPU: i686 required' if cpu else 'Kernel started.')
+        deadline = time.monotonic() + 10
+        while True:
+            time.sleep(0.2)
+            guest.qmp('stop')
+            raw = guest.read(0xb8000, 4000, 'vga')[::2].decode('ascii')
+            screen = '\n'.join(raw[i:i + 80].rstrip() for i in range(0, 2000, 80))
+            if expected in screen:
+                break
+            assert time.monotonic() < deadline, screen
+            guest.qmp('cont')
         (build / f'{name}-screen.txt').write_text(screen)
         registers = guest.monitor('info registers')
         (build / f'{name}-registers.txt').write_text(registers)
         if reject or cpu:
-            expected = 'Boot memory panic:' if reject else 'Unsupported CPU: i686 required'
             assert expected in screen and 'Kernel started.' not in screen, screen
             assert 'HLT=1' in registers
             assert int(re.search(r'EFL=([0-9a-fA-F]+)', registers)[1], 16) & 0x200 == 0
@@ -108,6 +158,9 @@ if __name__ == '__main__':
     assert environment.gdb.exists(), 'Pass --gdb PATH for bootstrap safety tests'
     run_case('boot-128m')
     run_case('boot-512m', ram=512)
+    large_image, expected_kernel = make_large_image()
+    assert len(expected_kernel) // 512 > 127
+    run_case('boot-multichunk', disk_image=large_image, expected_kernel=expected_kernel)
     run_case('boot-486-rejected', cpu='486')
     run_case('boot-pentium-rejected', cpu='pentium')
     run_case('boot-legacy-e820', legacy=True)

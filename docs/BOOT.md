@@ -12,11 +12,13 @@ The first disk sector is exactly 512 bytes. The BIOS places it at physical
 segments and grows a small stack downward from `0x7C00`, away from its code.
 
 INT `13h`, function `41h`, checks extended disk support. Function `42h` then
-uses a Disk Address Packet (DAP) to read the complete kernel starting at LBA 1
-into `1000:0000`, physical `0x10000`. The generated sector count is embedded
-in that packet. One request is limited to 127 sectors, so the build rejects
-larger images rather than letting the loader read only part of the kernel.
-Disk failure writes a red `E` directly to VGA memory and halts.
+uses a Disk Address Packet (DAP) to load the kernel starting at LBA 1 into
+`1000:0000`, physical `0x10000`. The loader takes its total sector count from
+the build and requests up to 64 sectors at a time. Each full read advances the
+LBA by 64 and the destination by 32 KiB. The aligned start and stride keep
+every request within one 64 KiB window and below the BIOS per-request sector
+limit. The final request uses the remaining sector count. Disk failure writes
+a red `E` directly to VGA memory and halts.
 
 The successful far jump sets both `CS` and `IP`. A BIOS boot does not provide
 a C calling convention, global initialization, or protected-mode descriptors;
@@ -30,8 +32,9 @@ Symbols are linked at physical addresses, but BIOS-facing data operands need
 segment-relative offsets. `RM_OFFSET(label)` supplies those offsets;
 `KERNEL_ADDRESS(label)` supplies physical addresses needed for the transition.
 
-The initial 2 KiB temporary stack lives in the loaded `.data` section. It
-does not rely on the unvalidated final stack or uninitialized `.bss`.
+The initial 2 KiB temporary stack lives in the loaded `.boot` section near
+the real-mode entry and BIOS data. A linker assertion keeps all of `.boot`
+within the initial 64 KiB segment as the rest of the image grows.
 
 XNF requires i686 (Pentium Pro or later), matching `-march=i686`. Assembly
 tests whether EFLAGS.ID can be changed before executing CPUID, then rejects
@@ -86,8 +89,8 @@ assumptions valid. The final stack itself is reserved but need not be zeroed.
 
 ## Linker layout and C interface
 
-`__kernel_start` is `0x10000`. Loaded `.text`, `.rodata`, and `.data` come first.
-The assembly entry object is linked first so its entry is the first byte.
+`__kernel_start` is `0x10000`. The loaded image starts with the assembly entry
+in `.boot`, followed by `.text`, `.rodata`, and `.data`.
 `.bss` and `.stack` are `NOLOAD`: they occupy RAM but contribute no bytes to
 the flat file. `__kernel_end` is exclusive and includes alignment padding and
 the final stack. The linker caps it at `0xA0000`, while E820 validation catches
