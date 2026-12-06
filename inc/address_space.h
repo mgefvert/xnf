@@ -16,7 +16,7 @@ typedef struct ProcessAddressSpace {
 } ProcessAddressSpace;
 
 /* Use a zero-initialized descriptor in normal context after VMM startup.
-   The caller exclusively owns it and keeps a live descriptor in one place.
+   The caller exclusively owns it and may transfer that ownership while inactive.
    Failure leaves it unchanged. This prepares mappings without activating them. */
 bool address_space_create(ProcessAddressSpace *space, const ProcessImage *image);
 

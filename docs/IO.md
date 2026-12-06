@@ -2,6 +2,7 @@
 
 [src/conio.c](../src/conio.c) provides VGA output, and
 [src/keyboard.c](../src/keyboard.c) provides PS/2 keyboard input.
+[src/terminal.c](../src/terminal.c) connects them to user console descriptors.
 
 ## Text memory and color
 
@@ -76,31 +77,48 @@ helpers. Decimal conversion collects remainders in reverse, then prints them
 backward. Signed conversion computes magnitude with unsigned subtraction so
 `INT_MIN` does not cause signed-negation overflow.
 
-## User console output
+## Standard descriptors
 
-`int 0x80` with EAX set to 1 writes a counted buffer. EBX holds the user
-address and ECX holds the length, up to 256 bytes. The kernel verifies the
-entire range before writing to VGA, including every page a buffer crosses.
-EAX returns the number of bytes written, `-14` for an invalid address, or
-`-22` for an oversized request. A zero-length request returns zero without
-reading EBX. Output uses the same cursor and scrolling behavior as `kputc`.
+Each new process starts with stdin (0), stdout (1), and stderr (2).
+Stdin, stdout, and stderr use the console terminal.
+Each descriptor owns a separate open-file object. The syscall holds an
+additional reference until the transfer finishes, including during a
+blocking read. Process exit releases the three descriptor references.
+
+`write(fd, buffer, length)` uses EAX 1, with EBX holding the descriptor,
+ECX the user buffer address, and EDX the length. The length limit is 256
+bytes. The kernel verifies the entire range before writing to VGA.
+EAX returns the count, `-9` for an invalid descriptor or wrong access mode,
+`-14` for an invalid address, or `-22` for an oversized request. A valid
+zero-length request returns zero without accessing the buffer. Output uses
+the cursor and scrolling behavior of `kputc`.
 
 ## Keyboard input
 
 Boot configures the first PS/2 port to accept device set 2 and translate it to
 set 1. IRQ1 drains pending scancodes into a 64-byte ring and wakes readers
 through the scheduler's wait queue. The driver discards bytes beyond the
-ring's capacity. The reader decodes keys under the wait queue's IRQ
+ring's capacity. The terminal worker decodes keys under the wait queue's IRQ
 exclusion, so the empty check and sleep cannot miss an arriving key.
 The decoder provides US ASCII, Shift, Caps Lock, Enter, and Backspace.
 
-`int 0x80` with EAX set to 3 reads into the writable user buffer in EBX.
-ECX holds the capacity, up to 256 bytes. The kernel validates the full
-buffer before waiting. A nonempty read blocks until it can return at least
-one decoded byte and may return fewer bytes than requested. EAX returns
-the count, `-14` for an invalid buffer, `-22` for excess capacity, or
-`-19` if the keyboard is unavailable. A zero-length read returns zero
-immediately. The user program handles echo, Backspace, and line collection.
+## Terminal input
+
+The terminal worker echoes printable characters and edits up to 63 bytes
+per line. Backspace removes the last byte from the current line and updates
+VGA. Enter echoes a newline, adds it to the completed line, and wakes a
+reader. The terminal queues up to four completed lines. If the queue is
+full, it preserves earlier lines and drops the new one.
+
+`read(fd, buffer, length)` uses EAX 3 and the same argument registers as
+`write`. The kernel validates the full writable buffer before waiting.
+A nonempty read waits for a completed line and returns up to the requested
+length from that line. A short read leaves the rest queued, including the
+newline if it has yet to be read. EAX returns
+the count, `-9` for an invalid descriptor or wrong access mode,
+`-14` for an invalid buffer, `-22` for excess capacity, or
+`-19` if terminal input is unavailable. A valid zero-length read returns zero
+immediately.
 
 ## Execution context and failures
 

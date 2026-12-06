@@ -40,7 +40,7 @@ The technical guides explain current behavior and limitations for any reader.
    A test build additionally runs the PMM ownership self-test.
 6. VMM initializes its virtual arena, then the heap and object manager initialize
    without reserving backing pages. Boot configures the PS/2 keyboard before
-   enabling interrupts. Normal boot starts the scheduler, launches the
+   enabling interrupts. Normal boot starts the scheduler and terminal worker, launches the
    built-in `hello` process, and retires the bootstrap context. The process
    prompts for a name, prints a greeting after Enter, and exits. The kernel
    idles when no process is runnable. Test builds retain the bootstrap idle
@@ -65,10 +65,13 @@ when the infrastructure and allocators are ready.
 | `src/object.c` | Typed object lifetime and named-object registry |
 | `src/conio.c` | Text output, formatting, and cursor/color state |
 | `src/keyboard.c` | PS/2 IRQ input, scancode buffering, and blocking reads |
+| `src/terminal.c` | Console line editing, echo, and completed-line reads |
+| `src/file.c` | Object-backed standard descriptors and console operations |
 | `asm/interrupts.asm`, `src/interrupts.c` | Hardware entry/exit and exception diagnostics |
 | `asm/threads.asm`, `src/scheduler.c` | Kernel thread entry, scheduling, and stack lifetime |
 | `user/hello.asm`, `asm/builtin_program.asm` | Separately linked user program embedded in the kernel image |
 | `src/address_space.c` | Private user address-space construction and teardown |
+| `src/process.c` | Process object ownership of address spaces and descriptor tables |
 | `src/kernel.c` | Initialization order, timer bookkeeping, and user program launch |
 | `src/panic.c` | Fatal errors after the normal console becomes available |
 
@@ -88,8 +91,9 @@ nothing about where the kernel's physical RAM must come from.
 
 VMM can return zeroed, virtually contiguous allocations in units of 4 KiB.
 The heap provides 16-byte-aligned `kmalloc`/`kcalloc` objects and `kfree`, returning
-empty extents to VMM. User code can read from the keyboard, write to the console,
-and exit through system calls. A filesystem and runtime disk I/O remain future work.
+empty extents to VMM. User code can read and write through standard console
+descriptors and exit through system calls. A filesystem and runtime disk I/O
+remain future work.
 The PIT generates timer IRQs
 at approximately 100 Hz. Kernel section protection, guard pages, demand paging,
 and SMP synchronization are future work, not implied by the existing paging.

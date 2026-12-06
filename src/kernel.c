@@ -15,6 +15,7 @@
 #include "panic.h"
 #include "process.h"
 #include "scheduler.h"
+#include "terminal.h"
 #ifdef XNF_BUILD_TESTS
 #include "kernel_test.h"
 #endif
@@ -41,6 +42,7 @@ void kernel_demo_start(void)
 {
     __asm__ volatile ("sti" : : : "memory");
     if (!scheduler_start(0, 0)) kernel_panic("Scheduler", "startup failed");
+    if (!terminal_start()) kernel_panic("Terminal", "worker startup failed");
     if (!start_process(&builtin_hello_image)) kernel_panic("Process", "hello startup failed");
     scheduler_finish_bootstrap();
 }

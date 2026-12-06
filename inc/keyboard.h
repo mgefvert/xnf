@@ -9,6 +9,7 @@
 
 /* Initialize the first PS/2 port during boot with IRQs masked. */
 bool keyboard_init(void);
+bool keyboard_is_ready(void);
 
 /* Wait for at least one decoded byte, then take up to capacity. Requires
    enabled IRQs and normal schedulable context. Zero means unavailable. */

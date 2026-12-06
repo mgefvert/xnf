@@ -121,6 +121,11 @@ void keyboard_irq(void)
     }
 }
 
+bool keyboard_is_ready(void)
+{
+    return ready;
+}
+
 /* Index tables by set-1 make code. The shifted table only overrides
    punctuation and digits. Letters use Shift XOR Caps Lock. */
 static const uint8_t unshifted[0x3a] = {

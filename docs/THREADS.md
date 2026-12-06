@@ -1,7 +1,9 @@
 # Kernel threads and user contexts
 
-XNF has a single-CPU scheduler. Normal boot starts the built-in `hello` process
-after initializing memory and I/O. Test builds retain the bootstrap idle loop so
+XNF has a single-CPU scheduler. Normal boot starts the terminal input worker
+and built-in `hello` process after initializing memory and I/O. The worker
+sleeps on the keyboard wait queue when there are no keys to process. Test
+builds retain the bootstrap idle loop so
 host-selected allocator and scheduler fixtures can start from a clean state.
 The scheduler provides preemption, timed sleep, event waits, and runtime worker
 creation.
@@ -25,11 +27,12 @@ failure. Kernel workers created by either API inherit the caller's IF. With
 IRQs enabled, a worker can run before the creation call returns.
 
 `start_process(image)` in [inc/process.h](../inc/process.h) takes a
-kernel-resident image after scheduler startup. It uses the same worker slots
-and allocates a private address space and 16 KiB supervisor stack. It rolls
-back the address space if the supervisor stack allocation fails, and only
-publishes a runnable context once both are ready. Processes begin in ring 3
-with IF set and IOPL zero.
+kernel-resident image after scheduler startup. A typed `Process` object owns
+the private address space and [descriptor table](IO.md#standard-descriptors).
+Its single user thread holds one reference and owns a worker slot and 16 KiB
+supervisor stack. Startup publishes the thread after setup and rolls back
+partial initialization on failure. Processes begin in ring 3 with IF set and
+IOPL zero.
 
 The bootstrap context retains its existing stack and can also sleep. Normal
 boot calls `scheduler_finish_bootstrap()` after startup, permanently removing
@@ -47,10 +50,11 @@ permanent stack so it can release the worker's stack through VMM in normal
 context. Only then does idle make the worker slot reusable and yield. If no
 ordinary context is ready, idle continues halting between IRQs. Bootstrap
 retirement leaves the original boot stack in the reserved kernel extent.
-A process leaves through the exit syscall or a user fault. Idle switches
-to the bootstrap CR3 before releasing the process address space and kernel
-stack, then clears the slot. Joining, canceling other threads, and kernel
-stack guard pages remain future work.
+A process leaves through the exit syscall or a user fault. Idle switches to
+the bootstrap CR3 before releasing the thread's Process reference. The
+Object Manager destructor releases the descriptor table and address space.
+Idle frees the thread's kernel stack and clears its slot. Joining, canceling
+other threads, and kernel stack guard pages remain future work.
 
 The console prints `[process N] started` when setup succeeds and
 `[process N] exited` after cleanup, including after a user fault. The number

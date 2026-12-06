@@ -69,7 +69,8 @@ def run_case(environment, mode, ram):
         if mode == 'syscalls':
             ownership = {symbol: guest.read(symbols[symbol], size, f'before-{symbol}')
                          for symbol, size in (('_bitmap', 128 * 1024), ('_occupied', 8192),
-                                              ('_heads', 8192), ('_tails', 8192))}
+                                              ('_heads', 8192), ('_tails', 8192),
+                                              ('_heap_allocations', 4), ('_heap_pages', 4))}
         commands = build / f'{guest.name}-gdb.txt'
         commands.write_text('\n'.join([
             'set pagination off', 'set confirm off', 'set architecture i386',

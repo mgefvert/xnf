@@ -8,6 +8,7 @@
 #include "vmm.h"
 #include "pmm.h"
 #include "process.h"
+#include "kheap.h"
 
 volatile uint32_t scheduler_test_stage;
 volatile uint32_t scheduler_test_error;
@@ -132,20 +133,19 @@ void scheduler_test_preemptive(void)
     for (;;) { }
 }
 
-/* Leave seven frames so startup fails after its first four-page stack.
-   Release selected loans to repeat that pattern with a process address space
-   and supervisor stack, then retry both operations with enough frames. */
+/* Force rollback after allocating an initial worker stack, during address
+   space setup, and after partially populating a Process's FileTable. */
 void scheduler_test_failure(void)
 {
-    uint32_t retained[9] = {0}, retained_count = 0, virtual_before;
+    uint32_t retained[10] = {0}, retained_count = 0, virtual_before;
     (void)irq_save();
     while (pmm_free_pages() > 7u) {
         uint32_t page = pmm_alloc_page();
         if (!page) { scheduler_test_error = 20; break; }
-        if (retained_count < 9u) retained[retained_count++] = page;
+        if (retained_count < 10u) retained[retained_count++] = page;
     }
     virtual_before = vmm_free_page_count();
-    if (retained_count != 9u || pmm_free_pages() != 7u || scheduler_start(first, second) ||
+    if (retained_count != 10u || pmm_free_pages() != 7u || scheduler_start(first, second) ||
         pmm_free_pages() != 7u || vmm_free_page_count() != virtual_before)
         scheduler_test_error = 21;
     if (!pmm_free_page(retained[0]) || !scheduler_start(first, second) ||
@@ -154,16 +154,32 @@ void scheduler_test_failure(void)
     if (scheduler_create(first) || pmm_free_pages() != 0 ||
         vmm_free_page_count() != virtual_before - 8u)
         scheduler_test_error = 23;
+
+    /* Give the heap one page. After three headers, leave 96 bytes for the
+       48-byte Process allocation, a split header, and one 32-byte open file. */
+    if (!pmm_free_page(retained[9]))
+        scheduler_test_error = 24;
+    void *heap_pressure = kmalloc(PAGE_SIZE - 9u * KHEAP_ALIGNMENT);
+    if (!heap_pressure || pmm_free_pages() != 0 || kheap_allocated_pages() != 1u)
+        scheduler_test_error = 24;
     for (uint32_t i = 1; i < 8u; ++i) {
         if (!pmm_free_page(retained[i]))
             scheduler_test_error = 24;
     }
     if (pmm_free_pages() != 7u || start_process(&builtin_hello_image) ||
-        pmm_free_pages() != 7u || vmm_free_page_count() != virtual_before - 8u)
+        pmm_free_pages() != 7u || vmm_free_page_count() != virtual_before - 9u ||
+        kheap_live_allocations() != 1u)
         scheduler_test_error = 25;
-    if (!pmm_free_page(retained[8]) || !start_process(&builtin_hello_image) ||
-        pmm_free_pages() != 0 || vmm_free_page_count() != virtual_before - 16u)
+    if (!pmm_free_page(retained[8]) || start_process(&builtin_hello_image) ||
+        pmm_free_pages() != 8u || vmm_free_page_count() != virtual_before - 9u ||
+        kheap_live_allocations() != 1u)
         scheduler_test_error = 26;
+    kfree(heap_pressure);
+    if (kheap_live_allocations() != 0 || kheap_allocated_pages() != 0 ||
+        pmm_free_pages() != 9u || !start_process(&builtin_hello_image) ||
+        pmm_free_pages() != 0 || vmm_free_page_count() != virtual_before - 17u ||
+        kheap_live_allocations() != 1u + FILE_DESCRIPTOR_COUNT)
+        scheduler_test_error = 27;
     scheduler_test_stage = 3;
     for (;;) __asm__ volatile ("cli; hlt");
 }
@@ -295,7 +311,8 @@ extern const uint8_t user_write_exit_start[], user_write_exit_end[];
 static bool process_cleanup_done(uint32_t physical, uint32_t virtual_pages)
 {
     uint32_t start = timer_ticks;
-    while (pmm_free_pages() != physical || vmm_free_page_count() != virtual_pages) {
+    while (pmm_free_pages() != physical || vmm_free_page_count() != virtual_pages ||
+           kheap_live_allocations() != 0 || kheap_allocated_pages() != 0) {
         if ((uint32_t)(timer_ticks - start) >= 50u)
             return false;
         scheduler_yield();
@@ -318,6 +335,16 @@ void scheduler_test_syscalls(void)
     if (!scheduler_start(user_test_empty_worker, user_test_empty_worker) ||
         !process_cleanup_done(physical, virtual_pages))
         scheduler_test_error = 80;
+
+    /* Publish two processes before either can run. Each owns its Process
+       object and descriptors, and both must return to the empty baseline. */
+    uint32_t flags = irq_save();
+    if (!start_process(&write_exit) || !start_process(&write_exit) ||
+        kheap_live_allocations() != 2u * (1u + FILE_DESCRIPTOR_COUNT))
+        scheduler_test_error = 86;
+    irq_restore(flags);
+    if (!process_cleanup_done(physical, virtual_pages))
+        scheduler_test_error = 87;
 
     /* Go past the slot count, so releasing pages alone cannot pass. */
     for (uint32_t i = 0; i <= SCHEDULER_MAX_THREADS && !scheduler_test_error; ++i) {

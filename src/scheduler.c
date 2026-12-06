@@ -3,10 +3,9 @@
  * Interrupt assembly restores frames and installs the selected CPU context.
  */
 #include <stddef.h>
-#include "address_space.h"
 #include "conio.h"
 #include "interrupt_frame.h"
-#include "process.h"
+#include "process_internal.h"
 #include "scheduler.h"
 #include "irq.h"
 #include "vmm.h"
@@ -48,7 +47,7 @@ typedef struct Thread {
     void *stack;
     uint32_t wake_tick;
     struct Thread *wait_next;
-    ProcessAddressSpace space;
+    Process *process;
     ThreadState state;
 } Thread;
 
@@ -91,11 +90,11 @@ static void idle_thread(void)
         /* The selector keeps this context running until the pending exit is
            cleared. VMM runs here in thread context on the permanent stack. */
         irq_restore(flags);
-        bool process = exited->space.directory != NULL;
-        if (process && !address_space_destroy(&exited->space))
-            kernel_panic("Scheduler", "process reclamation failed");
+        bool user_thread = exited->process != NULL;
+        process_release(exited->process);
+        exited->process = NULL;
         if (!vmm_free_pages(exited->stack)) kernel_panic("Scheduler", "stack reclamation failed");
-        if (process)
+        if (user_thread)
             log_process_event(exited, "exited");
         flags = irq_save();
         *exited = (Thread){0};
@@ -182,14 +181,15 @@ bool scheduler_create(KernelThreadEntry entry)
     return created;
 }
 
-static bool create_process(Thread *thread, const ProcessImage *image)
+static bool create_user_thread(Thread *thread, const ProcessImage *image)
 {
-    if (!address_space_create(&thread->space, image))
-        return false;
     void *stack = vmm_alloc_pages(STACK_PAGES);
-    if (!stack) {
-        if (!address_space_destroy(&thread->space))
-            kernel_panic("Scheduler", "process startup rollback failed");
+    if (!stack)
+        return false;
+    Process *process = process_create(image);
+    if (!process) {
+        if (!vmm_free_pages(stack))
+            kernel_panic("Scheduler", "process stack rollback failed");
         return false;
     }
 
@@ -198,12 +198,13 @@ static bool create_process(Thread *thread, const ProcessImage *image)
     UserThreadFrame *frame = (UserThreadFrame *)((uint8_t *)stack + STACK_BYTES) - 1;
     SavedRegisters *registers = &frame->frame.registers;
     registers->ds = registers->es = registers->fs = registers->gs = USER_DATA;
-    frame->frame.resume = (InterruptReturn){thread->space.entry, USER_CODE,
+    frame->frame.resume = (InterruptReturn){process->space.entry, USER_CODE,
                                              INITIAL_EFLAGS | INTERRUPT_FLAG};
-    frame->esp = thread->space.stack_top;
+    frame->esp = process->space.stack_top;
     frame->ss = USER_DATA;
     thread->frame = &frame->frame;
     thread->stack = stack;
+    thread->process = process;
     thread->state = THREAD_READY;
     return true;
 }
@@ -212,7 +213,7 @@ bool start_process(const ProcessImage *image)
 {
     preempt_disable();
     Thread *thread = find_free_thread();
-    bool created = thread && create_process(thread, image);
+    bool created = image && thread && create_user_thread(thread, image);
     if (created)
         log_process_event(thread, "started");
     preempt_enable();
@@ -221,16 +222,21 @@ bool start_process(const ProcessImage *image)
 
 const ProcessAddressSpace *process_current_address_space(void)
 {
-    return active && current->space.directory ? &current->space : NULL;
+    return active && current->process ? &current->process->space : NULL;
+}
+
+Object *process_acquire_file(uint32_t descriptor)
+{
+    return active && current->process ? file_table_acquire(&current->process->files, descriptor) : NULL;
 }
 
 static ThreadFrame *select_thread(Thread *thread)
 {
     if (thread != current) {
         current = thread;
-        uint32_t directory = thread->space.directory_physical;
-        if (directory)
-            scheduler_switch_context(directory, (uint32_t)thread->stack + STACK_BYTES);
+        if (thread->process)
+            scheduler_switch_context(thread->process->space.directory_physical,
+                                     (uint32_t)thread->stack + STACK_BYTES);
         else
             scheduler_switch_context(paging_directory_physical, 0);
     }

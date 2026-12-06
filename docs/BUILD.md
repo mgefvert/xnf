@@ -89,9 +89,9 @@ private user text pages and supplies a stack. `start_process()` sets up a
 ring-3 context on that address space.
 
 The sample uses the `int 0x80` ABI. EAX holds the call number.
-Console write (1) takes the message address in EBX and byte count in ECX.
-Process exit (2) takes the status in EBX. Console read (3) takes a writable
-buffer address in EBX and its capacity in ECX. See [system calls](INTERRUPTS.md#system-calls).
+Write (1) and read (3) take a descriptor in EBX, buffer address in ECX, and
+byte count in EDX. Process exit (2) takes the status in EBX. See
+[system calls](INTERRUPTS.md#system-calls).
 
 ## Running
 
@@ -150,10 +150,13 @@ invalid-release guests. See [OBJECTS.md](OBJECTS.md).
 Scheduler tests use disposable guests for explicit and timer-driven switches,
 runtime creation, repeated stack reclamation, wait-queue wakeups, and ring-3
 preemption with return to user code. They also verify invalid syscall
-arguments, user fault handling, and reuse of cleaned-up process slots.
+arguments and descriptor permissions. Process cleanup tests cover two live
+processes, normal exit, user faults, and partial startup failure, checking
+that heap and page ownership return to baseline.
 The hello checks inject PS/2 keys after observing the greeting process on the
-keyboard wait queue. Test builds also verify type-ahead by confirming keys
-are queued before launching the process. Both cases check the greeting,
+terminal wait queue. They verify echoed edits while the read stays blocked
+and a greeting after Enter. Test builds also confirm that a complete line
+can be queued before launching the reader. Both cases check the greeting,
 process exit, and continued timer progress with no further console output.
 See [THREADS.md](THREADS.md).
 

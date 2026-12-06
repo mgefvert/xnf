@@ -77,11 +77,11 @@ guests and verify the address, error bits, and resulting execution state.
 ## System calls
 
 The syscall stub saves the same register and CPU frames as IRQ0. The number
-arrives in EAX, with arguments in EBX and ECX. The dispatcher keeps IF clear
+arrives in EAX, with arguments in EBX, ECX, and EDX. The dispatcher keeps IF clear
 for its bounded console write and returns through IRETD with EAX replaced.
-Call 1 is [console write](IO.md#user-console-output). Call 2 terminates the
+Call 1 is [descriptor write](IO.md#standard-descriptors). Call 2 terminates the
 current process and never returns. EBX carries an exit status reserved
-for a future waiting parent. Call 3 is [console read](IO.md#keyboard-input).
+for a future waiting parent. Call 3 is [descriptor read](IO.md#terminal-input).
 It enables IRQs while waiting and masks them again before copying bytes and
 returning. The syscall frame stays on the blocked process's supervisor stack.
 An unknown call returns `-38` in EAX.
@@ -110,8 +110,8 @@ An IRQ producer can publish readiness and call `wait_queue_wake_one()` with IF
 clear. Waking only makes a thread runnable, so the handler can finish device
 service and PIC acknowledgment before a scheduling decision switches stacks.
 IRQ1 drains the keyboard controller before acknowledging the master PIC.
-It wakes a reader for the next scheduling decision, and IRQ0 still drives
-round-robin scheduling.
+It wakes the terminal input worker for the next scheduling decision. The
+worker wakes a stdin reader once a complete line is available.
 
 Normal boot idles while the greeting process blocks for keyboard input and
 again after it exits. Test builds retain a bootstrap loop that prints

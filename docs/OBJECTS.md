@@ -6,6 +6,13 @@ discovery; individual subsystems supply operations and state. There are no
 device drivers, scheduler, waiting primitives, user handles, or access control
 in this interface. Names are kernel registry keys, not filesystem paths.
 
+The [file layer](../src/file.c) uses typed open-file objects for a process's
+standard descriptors. The descriptor table and any in-progress syscall each
+hold their own references. The console backend runs for the life of the kernel.
+The [Process object](../src/process.c) owns that table and the address space.
+The scheduler drops the single user thread's Process reference after switching
+away, and the Process destructor releases both.
+
 ## Initialization and context
 
 `kernel_main` calls `object_manager_init()` immediately after `kheap_init()`.
