@@ -103,6 +103,7 @@ int volume_open(StringView path, VolumeFile *file)
         return result;
     }
     opened.offset = 0;
+    opened.first_cluster = opened.cluster;
     *file = opened;
     return 0;
 }
@@ -130,6 +131,8 @@ int volume_readdir(VolumeDirectory *directory, XnfDirEntry *entry)
 
 int volume_read(VolumeFile *file, uint8_t *buffer, uint32_t size)
 {
+    if (file->offset >= file->size)
+        return 0;
     uint32_t remaining = file->size - file->offset;
     if (size > remaining)
         size = remaining;
@@ -142,4 +145,32 @@ int volume_read(VolumeFile *file, uint8_t *buffer, uint32_t size)
     if (count > 0)
         file->offset += (uint32_t)count;
     return count;
+}
+
+int volume_seek(VolumeFile *file, int offset, uint32_t origin)
+{
+    long long position = offset;
+    if (origin == XNF_SEEK_CUR)
+        position += file->offset;
+    else if (origin == XNF_SEEK_END)
+        position += file->size;
+    else if (origin != XNF_SEEK_SET)
+        return FILE_INVALID;
+    if (position < 0)
+        return FILE_INVALID;
+    if (position > INT_MAX)
+        return FILE_OVERFLOW;
+
+    uint32_t next = (uint32_t)position;
+    uint32_t cluster = file->first_cluster;
+    /* At a cluster boundary read() advances from the preceding cluster. */
+    if (next && next < file->size) {
+        int result = fat32_cluster_at(object_body(file->volume, &volume_type), cluster, next - 1);
+        if (result < 0)
+            return result;
+        cluster = (uint32_t)result;
+    }
+    file->offset = next;
+    file->cluster = cluster;
+    return (int)next;
 }

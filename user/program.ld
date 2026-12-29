@@ -1,5 +1,5 @@
 /* Static PE32 layout. Keeping sections on distinct pages preserves permissions. */
-ENTRY(_cmd_entry)
+ENTRY(_user_start)
 SECTIONS
 {
     .text USER_IMAGE_BASE + 0x1000 : { *(.text*) }

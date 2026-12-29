@@ -6,14 +6,16 @@
 #include "fat32.h"
 
 enum {
-    FILE_NOT_FOUND = -2,
-    FILE_IO_ERROR = -5,
-    FILE_BAD_DESCRIPTOR = -9,
-    FILE_NO_MEMORY = -12,
-    FILE_EXISTS = -17,
-    FILE_NO_DEVICE = -19,
-    FILE_INVALID = -22,
-    FILE_TABLE_FULL = -24,
+    FILE_NOT_FOUND = -XNF_ENOENT,
+    FILE_IO_ERROR = -XNF_EIO,
+    FILE_BAD_DESCRIPTOR = -XNF_EBADF,
+    FILE_NO_MEMORY = -XNF_ENOMEM,
+    FILE_EXISTS = -XNF_EEXIST,
+    FILE_NO_DEVICE = -XNF_ENODEV,
+    FILE_INVALID = -XNF_EINVAL,
+    FILE_TABLE_FULL = -XNF_EMFILE,
+    FILE_NOT_SEEKABLE = -XNF_ESPIPE,
+    FILE_OVERFLOW = -XNF_EOVERFLOW,
     FILE_PATH_MAX = XNF_PATH_MAX
 };
 
@@ -22,6 +24,7 @@ typedef struct VolumeFile {
     uint32_t cluster;
     uint32_t size;
     uint32_t offset;
+    uint32_t first_cluster;
 } VolumeFile;
 
 typedef struct VolumeDirectory {
@@ -35,6 +38,7 @@ int volume_mount_fat32(StringView drive, const uint8_t *bytes, uint32_t size);
 int volume_unmount(StringView drive);
 int volume_open(StringView path, VolumeFile *file);
 int volume_read(VolumeFile *file, uint8_t *buffer, uint32_t size);
+int volume_seek(VolumeFile *file, int offset, uint32_t origin);
 int volume_opendir(StringView path, VolumeDirectory *directory);
 int volume_readdir(VolumeDirectory *directory, XnfDirEntry *entry);
 

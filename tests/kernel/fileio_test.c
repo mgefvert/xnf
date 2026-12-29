@@ -1,5 +1,6 @@
 /* Mount the production payload, run the file probe, then verify ownership. */
 #include "kheap.h"
+#include "mm.h"
 #include "panic.h"
 #include "pmm.h"
 #include "process.h"
@@ -9,14 +10,28 @@
 extern const uint8_t user_fileio_start[], user_fileio_end[];
 extern volatile uint32_t timer_ticks;
 volatile uint32_t fileio_test_done;
-uint8_t fileio_test_payload[16384];
+uint8_t *fileio_test_payload;
 uint32_t fileio_test_payload_size;
+static uint32_t physical_before_fixture, virtual_before_fixture;
+
+void fileio_test_prepare(void)
+{
+    extern void interrupts_enable_and_halt(void);
+    physical_before_fixture = pmm_free_pages();
+    virtual_before_fixture = vmm_free_page_count();
+    if (!fileio_test_payload_size || fileio_test_payload_size > 16384)
+        kernel_panic("File I/O test", "invalid fixture size");
+    fileio_test_payload = vmm_alloc_pages((fileio_test_payload_size + PAGE_SIZE - 1) / PAGE_SIZE);
+    if (!fileio_test_payload)
+        kernel_panic("File I/O test", "fixture allocation failed");
+    /* QEMU loads the fixture into this mapped buffer before starting the test. */
+    for (;;) interrupts_enable_and_halt();
+}
 
 static void check_cluster_chains(void)
 {
     VolumeFile file;
-    if (fileio_test_payload_size > sizeof(fileio_test_payload) ||
-        volume_mount_fat32(STRING_VIEW_LITERAL("ram"), fileio_test_payload, fileio_test_payload_size) ||
+    if (volume_mount_fat32(STRING_VIEW_LITERAL("ram"), fileio_test_payload, fileio_test_payload_size) ||
         volume_open(STRING_VIEW_LITERAL("ram:\\docs\\bad.txt"), &file) != FILE_IO_ERROR ||
         volume_open(STRING_VIEW_LITERAL("RAM:\\DOCS\\CHAIN.TXT"), &file))
         kernel_panic("File I/O test", "chain lookup failed");
@@ -43,8 +58,6 @@ static void check_cluster_chains(void)
 
 void fileio_test_start(void)
 {
-    uint32_t physical = pmm_free_pages();
-    uint32_t virtual_pages = vmm_free_page_count();
     uint32_t allocated = kheap_live_allocations();
     __asm__ volatile ("sti" : : : "memory");
     if (!scheduler_start(0, 0) || !boot_volume_mount())
@@ -78,8 +91,8 @@ void fileio_test_start(void)
     } while (kheap_live_allocations() != mounted);
 
     if (volume_unmount(STRING_VIEW_LITERAL("boot")) ||
-        kheap_live_allocations() != allocated || pmm_free_pages() != physical ||
-        vmm_free_page_count() != virtual_pages)
+        !vmm_free_pages(fileio_test_payload) || kheap_live_allocations() != allocated ||
+        pmm_free_pages() != physical_before_fixture || vmm_free_page_count() != virtual_before_fixture)
         kernel_panic("File I/O test", "resources leaked");
     fileio_test_done = 1;
     scheduler_finish_bootstrap();

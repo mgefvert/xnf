@@ -103,6 +103,32 @@ Write (1) and read (3) take a descriptor in EBX, buffer address in ECX, and
 byte count in EDX. Process exit (2) takes the status in EBX. See
 [system calls](INTERRUPTS.md#system-calls).
 
+### Optional Newlib PE32 probe
+
+The probe links a subset of unmodified Newlib `4.5.0.20241231` sources
+with the same MinGW COFF compiler and PE32 linker used for `cmd.x`. The
+archive includes the single-threaded nano allocator, buffered file input,
+and Newlib's reentrant syscall wrappers. The XNF hooks translate errors
+to Newlib `errno` values and split large writes into syscall-sized chunks.
+The boot volume supports read-only stream modes.
+
+Download the [official release archive](https://sourceware.org/pub/newlib/newlib-4.5.0.20241231.tar.gz)
+and configure a separate build with the same toolchain and generator as
+`cmake-build-tests`.
+
+```text
+cmake -S . -B cmake-build-newlib -DXNF_BUILD_TESTS=ON -DXNF_NEWLIB_ARCHIVE=/absolute/path/to/newlib-4.5.0.20241231.tar.gz
+cmake --build cmake-build-newlib
+python tests/newlib_qemu.py --build cmake-build-newlib
+```
+
+The build verifies the archive digest, stages the upstream sources and
+`COPYING.NEWLIB` under `newlib-probe/`, and adds the generated `newlib.x` to
+the boot volume. The QEMU test checks the link map for the allocator and
+stdio routines, loads `boot:\newlib.x` through the regular executable loader,
+and verifies heap growth, shrinking, reuse, allocation failure, `fopen`,
+`fread`, `fseek`, `fclose`, EOF, `ENOENT`, and cleanup at 128 and 512 MiB.
+
 ## Running
 
 The `run` target launches QEMU against the freshly built image:

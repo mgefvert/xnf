@@ -7,6 +7,7 @@ cmake_minimum_required(VERSION 3.20)
 project(xnf LANGUAGES C)
 
 option(XNF_BUILD_TESTS "Include disposable kernel/QEMU test entry points" OFF)
+set(XNF_NEWLIB_ARCHIVE "" CACHE FILEPATH "Official Newlib source archive for the optional PE32 probe")
 
 find_program(NASM_EXECUTABLE nasm REQUIRED)
 find_program(QEMU_EXECUTABLE qemu-system-i386 REQUIRED)
@@ -51,15 +52,20 @@ set(BUILTIN_PROGRAM_OBJECT "${CMAKE_BINARY_DIR}/builtin_program.obj")
 set(BOOT_VOLUME_BIN "${CMAKE_BINARY_DIR}/boot_volume.bin")
 set(BOOT_VOLUME_OBJECT "${CMAKE_BINARY_DIR}/boot_volume.obj")
 set(USER_CMD "${CMAKE_BINARY_DIR}/cmd.x")
+set(BOOT_VOLUME_PROGRAMS "${USER_CMD}")
+if(XNF_NEWLIB_ARCHIVE)
+    set(USER_NEWLIB_PROBE "${CMAKE_BINARY_DIR}/newlib.x")
+    list(APPEND BOOT_VOLUME_PROGRAMS "${USER_NEWLIB_PROBE}")
+endif()
 
 set(BOOT_VOLUME_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/disks/boot")
 file(GLOB_RECURSE BOOT_VOLUME_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES true "${BOOT_VOLUME_SOURCE}/*")
 add_custom_command(
     OUTPUT "${BOOT_VOLUME_BIN}"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_boot_volume.py"
-        "${BOOT_VOLUME_SOURCE}" "${BOOT_VOLUME_BIN}" "${USER_CMD}"
+        "${BOOT_VOLUME_SOURCE}" "${BOOT_VOLUME_BIN}" ${BOOT_VOLUME_PROGRAMS}
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_boot_volume.py"
-        "${BOOT_VOLUME_SOURCE}" ${BOOT_VOLUME_FILES} "${USER_CMD}"
+        "${BOOT_VOLUME_SOURCE}" ${BOOT_VOLUME_FILES} ${BOOT_VOLUME_PROGRAMS}
     VERBATIM
 )
 add_custom_command(
@@ -156,27 +162,42 @@ set(KERNEL_C_FLAGS
 )
 if(XNF_BUILD_TESTS)
     list(APPEND KERNEL_C_FLAGS -DXNF_BUILD_TESTS=1)
+    if(XNF_NEWLIB_ARCHIVE)
+        list(APPEND KERNEL_C_FLAGS -DXNF_NEWLIB_PROBE=1)
+    endif()
 endif()
 target_compile_options(kernel_c_model PRIVATE ${KERNEL_C_FLAGS})
 
 add_library(cmd_c_model OBJECT EXCLUDE_FROM_ALL user/cmd.c)
 target_include_directories(cmd_c_model PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/inc")
 target_compile_options(cmd_c_model PRIVATE ${KERNEL_C_FLAGS} -Os)
-set(CMD_START_OBJECT "${CMAKE_BINARY_DIR}/cmd_start.obj")
+set(USER_START_OBJECT "${CMAKE_BINARY_DIR}/user_start.obj")
+set(USER_LINK_OPTIONS
+    -mi386pe "--image-base=${USER_IMAGE_BASE}" --subsystem native
+    --disable-reloc-section --disable-dynamicbase --no-insert-timestamp --strip-all
+    "--defsym=USER_IMAGE_BASE=${USER_IMAGE_BASE}" "-T${CMAKE_CURRENT_SOURCE_DIR}/user/program.ld")
+add_custom_command(
+    OUTPUT "${USER_START_OBJECT}"
+    COMMAND "${NASM_EXECUTABLE}" -f win32 -o "${USER_START_OBJECT}" "${CMAKE_CURRENT_SOURCE_DIR}/user/start.asm"
+    DEPENDS user/start.asm
+    VERBATIM
+)
+
 set(CMD_C_OBJECT "${CMAKE_BINARY_DIR}/cmd_c.obj")
 add_custom_command(
     OUTPUT "${USER_CMD}"
-    BYPRODUCTS "${CMD_START_OBJECT}" "${CMD_C_OBJECT}"
-    COMMAND "${NASM_EXECUTABLE}" -f win32 -o "${CMD_START_OBJECT}" "${CMAKE_CURRENT_SOURCE_DIR}/user/cmd_start.asm"
+    BYPRODUCTS "${CMD_C_OBJECT}"
     COMMAND "${KERNEL_C_COMPILER}" ${KERNEL_C_FLAGS} -Os
         "-I${CMAKE_CURRENT_SOURCE_DIR}/inc" -c "${CMAKE_CURRENT_SOURCE_DIR}/user/cmd.c" -o "${CMD_C_OBJECT}"
-    COMMAND "${KERNEL_LINKER}" -mi386pe "--image-base=${USER_IMAGE_BASE}" --subsystem native
-        --disable-reloc-section --disable-dynamicbase --no-insert-timestamp --strip-all
-        "--defsym=USER_IMAGE_BASE=${USER_IMAGE_BASE}" "-T${CMAKE_CURRENT_SOURCE_DIR}/user/cmd.ld"
-        -o "${USER_CMD}" "${CMD_START_OBJECT}" "${CMD_C_OBJECT}"
-    DEPENDS user/cmd.c user/cmd_start.asm user/cmd.ld inc/xnf_abi.h inc/types.h
+    COMMAND "${KERNEL_LINKER}" ${USER_LINK_OPTIONS}
+        -o "${USER_CMD}" "${USER_START_OBJECT}" "${CMD_C_OBJECT}"
+    DEPENDS user/cmd.c user/program.ld inc/xnf_abi.h inc/types.h "${USER_START_OBJECT}"
     VERBATIM
 )
+
+if(XNF_NEWLIB_ARCHIVE)
+    include(cmake/NewlibProbe.cmake)
+endif()
 
 set(KERNEL_C_OBJECTS)
 # Each custom compile is the real build; kernel_c_model exists only for the IDE.

@@ -10,8 +10,16 @@ initialize globals, allocate memory, or print messages on its behalf.
 
 Use this list when reviewing the **State of the Kernel**. Report which limits
 still apply and which ones have been lifted. Start with descriptor growth
-and larger I/O requests. Add a user heap before bringing up larger utilities.
+and larger I/O requests.
 
+- [ ] **Move the kernel out of conventional memory.** Add a second-stage
+  BIOS loader that streams the kernel through a reusable low-memory buffer
+  into E820-validated RAM above 1 MiB. Validate the full kernel extent,
+  including `.bss` and the startup stack. Load the `boot:` FAT32 image as a
+  separate module and hand both memory ranges to the kernel for reservation
+  before allocator startup. Test a kernel larger than conventional memory
+  and a destination that overlaps BIOS-reserved RAM in QEMU.
+  [BIOS loader](BOOT.md#bios-loader) · [Boot checks](BUILD.md#boot-checks)
 - [ ] **Grow the per-process descriptor table.** Today each process has 16
   slots, including stdin, stdout, and stderr. Let the table grow on demand
   up to a per-process limit while preserving existing descriptor numbers.
@@ -27,10 +35,11 @@ and larger I/O requests. Add a user heap before bringing up larger utilities.
   127 bytes, and FAT32 lookup supports ASCII 8.3 components. A larger path
   limit allows deeper directory trees. Long filename support allows longer
   individual names. [File I/O](FILEIO.md#fat32-scope)
-- [ ] **Expand writable user memory.** The executable loader now maps
-  writable data and zero-filled sections. The process still has one 4 KiB
-  stack page within one 4 MiB user window. Add a user heap, then revisit
-  stack sizing and the address-space layout. [Address spaces](MEMORY.md#private-user-address-spaces)
+- [ ] **Revisit user stack and address-space sizing.** XNF now maps writable
+  program data and grows a per-process heap for Newlib `malloc`. The process
+  still has one 4 KiB stack page within one 4 MiB user window.
+  [Address spaces](MEMORY.md#private-user-address-spaces) ·
+  [Newlib probe](BUILD.md#optional-newlib-pe32-probe)
 
 ## Reading order
 

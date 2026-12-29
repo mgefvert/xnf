@@ -215,7 +215,15 @@ It copies initialized bytes, leaves the rest zero, and sets write permission
 on writable segments. The top of the range is the initial user ESP. The
 page immediately below ESP is a writable, zeroed stack, with an unmapped
 guard page below it. Program pages and the stack have the USER bit set in
-both translation levels. Other user entries remain zero.
+both translation levels. The heap starts on the first page after the
+highest program segment and can grow up to the guard page.
+
+`SYS_SBRK` adjusts the byte break and returns its previous value. A zero
+increment queries it. Growing the break maps zeroed pages using individual
+VMM aliases recorded by the address space. Allocation failure rolls back
+every page added during that call. Shrinking releases whole pages above the
+new break and invalidates their user translations before releasing the frames.
+The page containing a partial break stays mapped.
 
 VMM owns a single zeroed supervisor allocation for the directory, private
 table, stack, and program segments. The loader looks up each alias's physical address
@@ -223,7 +231,8 @@ independently, since VMM frames can be scattered. User mappings borrow those
 frames. An allocation failure leaves the descriptor and page ownership
 unchanged. Upon teardown, the owner must first remove all references that could
 schedule the address space and switch away from its CR3. Destruction then
-detaches the user table, frees the VMM allocation, and clears the descriptor.
+detaches the user table, frees the heap pages and alias table, frees the
+original VMM allocation, and clears the descriptor.
 These operations run in normal context with exclusive ownership of the descriptor.
 
 ## Reading the bit operations

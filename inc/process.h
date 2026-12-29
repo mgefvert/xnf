@@ -15,7 +15,7 @@ bool start_process(const ProcessImage *image);
 bool start_process_from_path(StringView path);
 
 /* Borrow the running process's address space for a kernel operation. */
-const ProcessAddressSpace *process_current_address_space(void);
+ProcessAddressSpace *process_current_address_space(void);
 
 /* Borrow the running process's descriptor table. Only its thread uses it. */
 FileTable *process_current_files(void);

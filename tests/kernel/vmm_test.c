@@ -315,10 +315,25 @@ void address_space_test_entry(void)
             b.directory[KERNEL_VIRTUAL_END / PAGING_TABLE_SPAN] && a_table[0] != b_table[0],
             "process table or text frames shared");
 
+    /* The alias table and first heap page fit, but backing the second fails. */
+    pressure = vmm_alloc_pages(pmm_free_pages() - 2u);
+    under_pressure = vmm_free_page_count();
+    uint32_t previous = 0;
+    require(pressure && !address_space_adjust_break(&a, 2 * PAGE_SIZE, &previous) &&
+            !previous && a.heap_break == a.heap_base && !a.heap_aliases &&
+            !address_space_user_access(&a, a.heap_base, 1, true) &&
+            pmm_free_pages() == 2u && vmm_free_page_count() == under_pressure,
+            "process heap rollback");
+    require(vmm_free_pages(pressure), "release heap pressure");
+    require(address_space_adjust_break(&a, PAGE_SIZE, &previous) && previous == a.heap_base &&
+            address_space_adjust_break(&b, PAGE_SIZE, &previous) && previous == b.heap_base,
+            "process heap growth");
+
     /* A late VMM allocation is visible through the shared kernel tables. */
     volatile uint32_t *shared = vmm_alloc_pages(1);
     require(shared != 0, "shared kernel allocation");
     volatile uint32_t *stack = (uint32_t *)(a.stack_top - PAGE_SIZE);
+    volatile uint32_t *heap = (uint32_t *)a.heap_base;
     const volatile uint8_t *text = (const uint8_t *)image->text_address;
     uint32_t flags = irq_save();
     use_directory(a.directory_physical);
@@ -327,12 +342,15 @@ void address_space_test_entry(void)
     require(text[image->text_size] == 0 && *stack == 0 && !address_space_destroy(&a),
             "zero fill or active teardown");
     *stack = 0x11223344u;
+    require(*heap == 0, "new heap is not zeroed");
+    *heap = 0xDEADBEEFu;
     *shared = 0x55AA55AAu;
     use_directory(b.directory_physical);
-    require(*stack == 0 && *shared == 0x55AA55AAu, "stack alias or missing kernel mapping");
+    require(*heap == 0 && *stack == 0 && *shared == 0x55AA55AAu,
+            "heap or stack alias or missing kernel mapping");
     *stack = 0xAABBCCDDu;
     use_directory(a.directory_physical);
-    require(*stack == 0x11223344u, "stale TLB or aliased stack");
+    require(*heap == 0xDEADBEEFu && *stack == 0x11223344u, "stale TLB or aliased user page");
     use_directory(paging_directory_physical);
     irq_restore(flags);
     require(vmm_free_pages((void *)shared) && address_space_destroy(&a) &&

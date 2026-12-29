@@ -6,8 +6,8 @@
 #include "process.h"
 
 enum {
-    SYS_BAD_ADDRESS = -14,
-    SYS_UNKNOWN_CALL = -38
+    SYS_BAD_ADDRESS = -XNF_EFAULT,
+    SYS_UNKNOWN_CALL = -XNF_ENOSYS
 };
 
 static int transfer(const ProcessAddressSpace *space, const SavedRegisters *registers,
@@ -87,10 +87,35 @@ static int read_dir(FileTable *files, const ProcessAddressSpace *space, uint32_t
     return result;
 }
 
+static int descriptor_info(FileTable *files, const ProcessAddressSpace *space,
+                           const SavedRegisters *registers)
+{
+    Object *file = file_table_acquire(files, registers->ebx);
+    if (!file)
+        return FILE_BAD_DESCRIPTOR;
+    int result;
+    if (registers->eax == SYS_SEEK) {
+        __asm__ volatile ("sti" : : : "memory");
+        result = file_seek(file, (int)registers->ecx, registers->edx);
+        __asm__ volatile ("cli" : : : "memory");
+    } else {
+        XnfFileStat stat;
+        uint32_t address = registers->ecx;
+        result = SYS_BAD_ADDRESS;
+        if (address_space_user_access(space, address, sizeof(stat), true)) {
+            file_stat(file, &stat);
+            kmemcpy_checked((void *)address, sizeof(stat), &stat, sizeof(stat));
+            result = 0;
+        }
+    }
+    object_release(file);
+    return result;
+}
+
 void syscall_handler(InterruptFrame *frame)
 {
     SavedRegisters *registers = &frame->registers;
-    const ProcessAddressSpace *space = process_current_address_space();
+    ProcessAddressSpace *space = process_current_address_space();
     FileTable *files = process_current_files();
     if ((frame->resume.cs & 3u) != 3u || !space || !files) {
         registers->eax = SYS_UNKNOWN_CALL;
@@ -113,6 +138,18 @@ void syscall_handler(InterruptFrame *frame)
     case SYS_CLOSE:
         registers->eax = file_table_close(files, registers->ebx);
         return;
+    case SYS_FSTAT:
+    case SYS_SEEK:
+        registers->eax = descriptor_info(files, space, registers);
+        return;
+    case SYS_SBRK: {
+        uint32_t previous;
+        __asm__ volatile ("sti" : : : "memory");
+        bool adjusted = address_space_adjust_break(space, (int)registers->ebx, &previous);
+        __asm__ volatile ("cli" : : : "memory");
+        registers->eax = adjusted ? previous : (uint32_t)FILE_NO_MEMORY;
+        return;
+    }
     case SYS_EXIT:
         /* EBX holds the exit status. There is currently no waiting parent. */
         process_exit_current();

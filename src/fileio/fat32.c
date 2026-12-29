@@ -261,6 +261,18 @@ int fat32_readdir(const Fat32 *fat, Fat32Directory *directory, XnfDirEntry *entr
     return result;
 }
 
+int fat32_cluster_at(const Fat32 *fat, uint32_t first, uint32_t offset)
+{
+    uint32_t skip = offset / (fat->sectors_per_cluster * DISK_SECTOR_BYTES);
+    while (skip--) {
+        int next = next_cluster(fat, first);
+        if (next <= 0)
+            return FILE_IO_ERROR;
+        first = (uint32_t)next;
+    }
+    return (int)first;
+}
+
 int fat32_read(const Fat32 *fat, uint32_t *cluster, uint32_t offset, uint8_t *buffer, uint32_t size)
 {
     uint8_t bytes[DISK_SECTOR_BYTES];

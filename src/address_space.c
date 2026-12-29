@@ -1,11 +1,12 @@
 /*
  * Construct an inactive i686 process directory from page-aligned segments.
- * User translations borrow frames from one owned supervisor VMM allocation.
+ * User translations borrow frames from owned supervisor VMM allocations.
  */
 #include "address_space.h"
 #include "helpers.h"
 #include "paging_internal.h"
 #include "panic.h"
+#include "preempt.h"
 #include "vmm.h"
 
 /* The first user table holds program segments, a guard, and one stack page. */
@@ -41,6 +42,7 @@ bool address_space_load(ProcessAddressSpace *space, const ProcessLoadImage *imag
     if (!space || space->directory || !image || !image->segments || !image->count)
         return false;
     uint32_t pages = 0;
+    uint32_t heap_base = KERNEL_VIRTUAL_END;
     bool entry_mapped = false;
     for (uint32_t i = 0; i < image->count; ++i) {
         const ProcessSegment *segment = &image->segments[i];
@@ -50,6 +52,8 @@ bool address_space_load(ProcessAddressSpace *space, const ProcessLoadImage *imag
             segment->file_size > segment->memory_size || (segment->file_size && !segment->bytes))
             return false;
         uint32_t end = segment->address + segment_pages(segment) * PAGE_SIZE;
+        if (end > heap_base)
+            heap_base = end;
         for (uint32_t j = 0; j < i; ++j) {
             const ProcessSegment *other = &image->segments[j];
             if (segment->address < other->address + segment_pages(other) * PAGE_SIZE &&
@@ -94,9 +98,82 @@ bool address_space_load(ProcessAddressSpace *space, const ProcessLoadImage *imag
         .directory_physical = physical_page(directory),
         .entry = image->entry,
         .stack_top = USER_STACK_TOP,
-        .directory = directory
+        .directory = directory,
+        .heap_base = heap_base,
+        .heap_break = heap_base
     };
     return true;
+}
+
+static uint32_t heap_pages(const ProcessAddressSpace *space, uint32_t limit)
+{
+    return (limit - space->heap_base + PAGE_SIZE - 1u) / PAGE_SIZE;
+}
+
+static void release_heap_pages(ProcessAddressSpace *space, uint32_t first, uint32_t end)
+{
+    uint32_t *table = space->directory + PAGING_TABLE_ENTRIES;
+    for (uint32_t i = first; i < end; ++i) {
+        uint32_t address = space->heap_base + i * PAGE_SIZE;
+        table[(address - KERNEL_VIRTUAL_END) / PAGE_SIZE] = 0;
+        /* Drop the user alias before its frame can be reused by VMM. */
+        __asm__ volatile ("invlpg (%0)" : : "r"(address) : "memory");
+        if (!vmm_free_pages(space->heap_aliases[i]))
+            kernel_panic("Address space", "lost heap backing");
+        space->heap_aliases[i] = 0;
+    }
+}
+
+static bool grow_heap(ProcessAddressSpace *space, uint32_t first, uint32_t end)
+{
+    if (!space->heap_aliases) {
+        space->heap_aliases = vmm_alloc_pages(1);
+        if (!space->heap_aliases)
+            return false;
+    }
+
+    uint32_t *table = space->directory + PAGING_TABLE_ENTRIES;
+    for (uint32_t i = first; i < end; ++i) {
+        void *alias = vmm_alloc_pages(1);
+        if (!alias) {
+            release_heap_pages(space, first, i);
+            return false;
+        }
+        space->heap_aliases[i] = alias;
+        uint32_t slot = (space->heap_base - KERNEL_VIRTUAL_END) / PAGE_SIZE + i;
+        table[slot] = physical_page(alias) | PAGING_PRESENT | PAGING_WRITABLE | PAGING_USER;
+    }
+    return true;
+}
+
+static void release_heap_aliases(ProcessAddressSpace *space)
+{
+    if (space->heap_aliases && !vmm_free_pages(space->heap_aliases))
+        kernel_panic("Address space", "lost heap aliases");
+    space->heap_aliases = 0;
+}
+
+bool address_space_adjust_break(ProcessAddressSpace *space, int increment, uint32_t *previous)
+{
+    uint32_t old = space->heap_break;
+    uint32_t magnitude = increment < 0 ? 0u - (uint32_t)increment : (uint32_t)increment;
+    if (magnitude > (increment < 0 ? old - space->heap_base : USER_GUARD_ADDRESS - old))
+        return false;
+
+    uint32_t next = increment < 0 ? old - magnitude : old + magnitude;
+    uint32_t mapped = heap_pages(space, old), needed = heap_pages(space, next);
+    preempt_disable();
+    bool ok = needed <= mapped || grow_heap(space, mapped, needed);
+    if (needed < mapped)
+        release_heap_pages(space, needed, mapped);
+    if ((!ok && !mapped) || !needed)
+        release_heap_aliases(space);
+    if (ok) {
+        space->heap_break = next;
+        *previous = old;
+    }
+    preempt_enable();
+    return ok;
 }
 
 bool address_space_user_access(const ProcessAddressSpace *space, uint32_t address, uint32_t size,
@@ -137,6 +214,8 @@ bool address_space_destroy(ProcessAddressSpace *space)
     /* Detach the private table before returning its borrowed frames to VMM.
        The next CR3 load flushes prior translations on this CPU. */
     space->directory[USER_DIRECTORY_INDEX] = 0;
+    release_heap_pages(space, 0, heap_pages(space, space->heap_break));
+    release_heap_aliases(space);
     if (!vmm_free_pages(space->directory))
         kernel_panic("Address space", "lost backing allocation");
     *space = (ProcessAddressSpace){0};

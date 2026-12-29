@@ -88,6 +88,9 @@ terminal read waits. Calls 4 and 5 [open and close files](FILEIO.md#descriptor-a
 Calls 6 and 7 open and enumerate directories. Open enables IRQs during lookup
 after copying the validated path. Enumeration enables IRQs after validating
 the output buffer and masks them again before copying the result.
+Call 8 adjusts the [process heap break](MEMORY.md#private-user-address-spaces).
+EBX holds the signed byte increment and EAX returns the old break or `-12`.
+Calls 9 and 10 [query descriptor state and seek](FILEIO.md#descriptor-abi).
 An unknown call returns `-38` in EAX.
 
 ## Timer and idle loop

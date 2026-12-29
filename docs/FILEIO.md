@@ -32,11 +32,14 @@ Calls use `int 0x80`, the call number in EAX, and the result in EAX.
 | `close` (5) | EBX is the descriptor. Returns zero and frees the slot for reuse. |
 | `opendir` (6) | Takes the same path arguments as `open` and returns a directory descriptor. |
 | `readdir` (7) | EBX is the directory descriptor and ECX points to a writable `XnfDirEntry`. Returns 1 for an entry and 0 at end. |
+| `fstat` (9) | EBX is the descriptor and ECX points to a writable `XnfFileStat`. Returns zero and reports the descriptor's kind and byte size. |
+| `seek` (10) | EBX is the descriptor, ECX is a signed offset, and EDX selects start (0), current position (1), or end (2). Returns the new signed 32-bit position. |
 
 Use `close` for both types of descriptor. Directory entries contain a
 null-terminated lowercase short name in a 13-byte array and a one-byte
 directory flag. The iterator skips deleted records, volume labels, long-name
 records, and FAT's dot entries.
+Seeking applies to regular files. A read at or beyond EOF returns zero.
 
 Errors are negative. Open reports `-2` for a missing file, `-5` for invalid
 filesystem data encountered during lookup, `-12` for exhausted object

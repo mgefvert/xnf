@@ -148,7 +148,7 @@ static bool whitespace(char c)
     return c == ' ' || c == '\t';
 }
 
-int cmd_main(void)
+int user_main(void)
 {
     copy_string(cwd, root);
     print(1, "\nXNF command shell\n");

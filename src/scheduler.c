@@ -229,7 +229,7 @@ bool process_start_image(const ProcessLoadImage *image)
     return created;
 }
 
-const ProcessAddressSpace *process_current_address_space(void)
+ProcessAddressSpace *process_current_address_space(void)
 {
     return active && current->process ? &current->process->space : NULL;
 }

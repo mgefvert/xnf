@@ -13,6 +13,9 @@ typedef struct ProcessAddressSpace {
     uint32_t entry;
     uint32_t stack_top;          /* Initial ESP, just above a writable page. */
     uint32_t *directory;         /* Owned VMM allocation base, supervisor alias. */
+    uint32_t heap_base;
+    uint32_t heap_break;
+    void **heap_aliases;         /* One VMM page of owned, single-page aliases. */
 } ProcessAddressSpace;
 
 /* Use a zero-initialized descriptor in normal context after VMM startup.
@@ -20,6 +23,9 @@ typedef struct ProcessAddressSpace {
    Failure leaves it unchanged. This prepares mappings without activating them. */
 bool address_space_create(ProcessAddressSpace *space, const ProcessImage *image);
 bool address_space_load(ProcessAddressSpace *space, const ProcessLoadImage *image);
+
+/* Resize the current process heap. On failure leave the break and mappings intact. */
+bool address_space_adjust_break(ProcessAddressSpace *space, int increment, uint32_t *previous);
 
 /* Check every page in a user range without touching its contents. Pass
    writable for a kernel-to-user copy. The caller keeps the mappings stable. */

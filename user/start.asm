@@ -1,10 +1,10 @@
 ; Enter freestanding C with a normal call frame, then exit through XNF.
 bits 32
 section .text
-global _cmd_entry
-extern _cmd_main
-_cmd_entry:
-    call _cmd_main
+global _user_start
+extern _user_main
+_user_start:
+    call _user_main
     mov ebx, eax
     mov eax, 2
     int 0x80

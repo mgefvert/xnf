@@ -35,5 +35,7 @@ Object *file_table_acquire(const FileTable *table, uint32_t descriptor);
 
 /* Borrow the immutable operations while holding a reference to the file. */
 const FileOperations *file_operations(Object *file);
+void file_stat(Object *file, XnfFileStat *stat);
+int file_seek(Object *file, int offset, uint32_t origin);
 
 #endif

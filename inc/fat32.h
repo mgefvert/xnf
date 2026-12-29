@@ -21,5 +21,6 @@ int fat32_readdir(const Fat32 *fat, Fat32Directory *directory, XnfDirEntry *entr
 /* Read a bounded range of a validated open. The cursor holds the cluster of
    the last byte transferred (or the first cluster before any read). */
 int fat32_read(const Fat32 *fat, uint32_t *cluster, uint32_t offset, uint8_t *buffer, uint32_t size);
+int fat32_cluster_at(const Fat32 *fat, uint32_t first, uint32_t offset);
 
 #endif

@@ -126,3 +126,19 @@ const FileOperations *file_operations(Object *file)
     const OpenFile *body = object_body(file, &open_file_type);
     return body ? body->operations : 0;
 }
+
+void file_stat(Object *object, XnfFileStat *stat)
+{
+    const OpenFile *file = object_body(object, &open_file_type);
+    const FileOperations *ops = file->operations;
+    if (ops == &regular)
+        *stat = (XnfFileStat){XNF_FILE_REGULAR, file->volume_file.size};
+    else
+        *stat = (XnfFileStat){ops == &directory_ops ? XNF_FILE_DIRECTORY : XNF_FILE_TERMINAL, 0};
+}
+
+int file_seek(Object *object, int offset, uint32_t origin)
+{
+    OpenFile *file = object_body(object, &open_file_type);
+    return file->operations == &regular ? volume_seek(&file->volume_file, offset, origin) : FILE_NOT_SEEKABLE;
+}
