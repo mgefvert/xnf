@@ -28,6 +28,15 @@ def advance_until(guest, condition, failure):
         guest.qmp('stop')
 
 
+def type_keys(guest, *keys):
+    guest.qmp('cont')
+    for chord in keys:
+        guest.qmp('send-key', keys=[{'type': 'qcode', 'data': key} for key in chord],
+                  **{'hold-time': 35})
+        time.sleep(0.075)
+    guest.qmp('stop')
+
+
 def gdb_run(environment, guest, port, phase, lines):
     commands = environment.build / f'{guest.name}-{phase}-gdb.txt'
     commands.write_text('\n'.join([

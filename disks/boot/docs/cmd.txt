@@ -1,0 +1,5 @@
+XNF command shell
+ls [directory] lists files and directories.
+cat file displays a file.
+cd [directory] changes or displays the current directory.
+exit leaves the shell.

@@ -19,6 +19,7 @@ typedef struct ProcessAddressSpace {
    The caller exclusively owns it and may transfer that ownership while inactive.
    Failure leaves it unchanged. This prepares mappings without activating them. */
 bool address_space_create(ProcessAddressSpace *space, const ProcessImage *image);
+bool address_space_load(ProcessAddressSpace *space, const ProcessLoadImage *image);
 
 /* Check every page in a user range without touching its contents. Pass
    writable for a kernel-to-user copy. The caller keeps the mappings stable. */

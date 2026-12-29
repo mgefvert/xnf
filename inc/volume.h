@@ -3,6 +3,7 @@
 #define XNF_VOLUME_H
 
 #include "object.h"
+#include "fat32.h"
 
 enum {
     FILE_NOT_FOUND = -2,
@@ -13,7 +14,7 @@ enum {
     FILE_NO_DEVICE = -19,
     FILE_INVALID = -22,
     FILE_TABLE_FULL = -24,
-    FILE_PATH_MAX = 127
+    FILE_PATH_MAX = XNF_PATH_MAX
 };
 
 typedef struct VolumeFile {
@@ -23,11 +24,18 @@ typedef struct VolumeFile {
     uint32_t offset;
 } VolumeFile;
 
+typedef struct VolumeDirectory {
+    Object *volume;
+    Fat32Directory cursor;
+} VolumeDirectory;
+
 bool boot_volume_mount(void);
 /* The immutable payload must outlive the mount and every open file using it. */
 int volume_mount_fat32(StringView drive, const uint8_t *bytes, uint32_t size);
 int volume_unmount(StringView drive);
 int volume_open(StringView path, VolumeFile *file);
 int volume_read(VolumeFile *file, uint8_t *buffer, uint32_t size);
+int volume_opendir(StringView path, VolumeDirectory *directory);
+int volume_readdir(VolumeDirectory *directory, XnfDirEntry *entry);
 
 #endif

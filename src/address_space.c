@@ -1,5 +1,5 @@
 /*
- * Construct an inactive i686 process directory from a built-in read-only image.
+ * Construct an inactive i686 process directory from page-aligned segments.
  * User translations borrow frames from one owned supervisor VMM allocation.
  */
 #include "address_space.h"
@@ -8,7 +8,7 @@
 #include "panic.h"
 #include "vmm.h"
 
-/* The first user table holds text, with a guard and one stack page at the top. */
+/* The first user table holds program segments, a guard, and one stack page. */
 #define USER_DIRECTORY_INDEX (KERNEL_VIRTUAL_END / PAGING_TABLE_SPAN)
 #define USER_STACK_TOP (KERNEL_VIRTUAL_END + PAGING_TABLE_SPAN)
 #define USER_STACK_SLOT (PAGING_TABLE_ENTRIES - 1u)
@@ -24,30 +24,65 @@ static uint32_t physical_page(const void *alias)
 
 bool address_space_create(ProcessAddressSpace *space, const ProcessImage *image)
 {
-    if (!space || space->directory || !image || !image->text_bytes || !image->text_size ||
-        image->text_address < KERNEL_VIRTUAL_END || image->text_address >= USER_GUARD_ADDRESS ||
-        (image->text_address & (PAGE_SIZE - 1u)) != 0 ||
-        image->text_size > USER_GUARD_ADDRESS - image->text_address ||
-        image->entry < image->text_address || image->entry - image->text_address >= image->text_size)
+    if (!image)
+        return false;
+    ProcessSegment segment = process_text_segment(image);
+    ProcessLoadImage load = {image->entry, &segment, 1};
+    return address_space_load(space, &load);
+}
+
+static uint32_t segment_pages(const ProcessSegment *segment)
+{
+    return (segment->memory_size + PAGE_SIZE - 1u) / PAGE_SIZE;
+}
+
+bool address_space_load(ProcessAddressSpace *space, const ProcessLoadImage *image)
+{
+    if (!space || space->directory || !image || !image->segments || !image->count)
+        return false;
+    uint32_t pages = 0;
+    bool entry_mapped = false;
+    for (uint32_t i = 0; i < image->count; ++i) {
+        const ProcessSegment *segment = &image->segments[i];
+        if (segment->address < KERNEL_VIRTUAL_END || segment->address >= USER_GUARD_ADDRESS ||
+            segment->address % PAGE_SIZE || !segment->memory_size ||
+            segment->memory_size > USER_GUARD_ADDRESS - segment->address ||
+            segment->file_size > segment->memory_size || (segment->file_size && !segment->bytes))
+            return false;
+        uint32_t end = segment->address + segment_pages(segment) * PAGE_SIZE;
+        for (uint32_t j = 0; j < i; ++j) {
+            const ProcessSegment *other = &image->segments[j];
+            if (segment->address < other->address + segment_pages(other) * PAGE_SIZE &&
+                other->address < end)
+                return false;
+        }
+        pages += segment_pages(segment);
+        if (!segment->writable && image->entry >= segment->address &&
+            image->entry - segment->address < segment->file_size)
+            entry_mapped = true;
+    }
+    if (!entry_mapped)
         return false;
 
-    uint32_t text_pages = (image->text_size + PAGE_SIZE - 1u) / PAGE_SIZE;
-    uint32_t *directory = vmm_alloc_pages(3u + text_pages);
+    uint32_t *directory = vmm_alloc_pages(3u + pages);
     if (!directory)
         return false;
 
-    /* VMM atomically allocates and zeros the directory, user table, stack, and
-       text aliases. Each alias must be translated independently for hardware. */
+    /* VMM zeroes the backing pages, including uninitialized program data. */
     uint32_t *table = directory + PAGING_TABLE_ENTRIES;
     uint32_t *stack = table + PAGING_TABLE_ENTRIES;
-    uint32_t *text = stack + PAGING_TABLE_ENTRIES;
-    if (!kmemcpy_checked(text, text_pages * PAGE_SIZE, image->text_bytes, image->text_size))
-        kernel_panic("Address space", "invalid image copy");
-
-    uint32_t slot = (image->text_address - KERNEL_VIRTUAL_END) / PAGE_SIZE;
-    for (uint32_t i = 0; i < text_pages; ++i)
-        table[slot + i] = physical_page(text + i * PAGING_TABLE_ENTRIES) |
-                          PAGING_PRESENT | PAGING_USER;
+    uint32_t *backing = stack + PAGING_TABLE_ENTRIES;
+    for (uint32_t i = 0; i < image->count; ++i) {
+        const ProcessSegment *segment = &image->segments[i];
+        uint32_t count = segment_pages(segment);
+        if (segment->file_size)
+            kmemcpy_checked(backing, count * PAGE_SIZE, segment->bytes, segment->file_size);
+        uint32_t slot = (segment->address - KERNEL_VIRTUAL_END) / PAGE_SIZE;
+        uint32_t flags = PAGING_PRESENT | PAGING_USER | (segment->writable ? PAGING_WRITABLE : 0);
+        for (uint32_t page = 0; page < count; ++page)
+            table[slot + page] = physical_page(backing + page * PAGING_TABLE_ENTRIES) | flags;
+        backing += count * PAGING_TABLE_ENTRIES;
+    }
     table[USER_STACK_SLOT] = physical_page(stack) | PAGING_PRESENT | PAGING_WRITABLE | PAGING_USER;
 
     /* User access must be set at both levels. The shared kernel PDEs keep it

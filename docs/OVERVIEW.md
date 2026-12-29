@@ -2,7 +2,7 @@
 
 XNF is a small educational 32-bit x86 kernel. It boots through a legacy BIOS,
 enters protected mode, establishes paging and memory allocators, then runs
-an interactive ring-3 greeting program. It is
+an interactive ring-3 command shell loaded from `boot:\cmd.x`. It is
 freestanding: there is no host OS, C runtime startup, or standard library to
 initialize globals, allocate memory, or print messages on its behalf.
 
@@ -10,8 +10,7 @@ initialize globals, allocate memory, or print messages on its behalf.
 
 Use this list when reviewing the **State of the Kernel**. Report which limits
 still apply and which ones have been lifted. Start with descriptor growth
-and larger I/O requests. Give processes writable data and a heap before
-bringing up larger utilities.
+and larger I/O requests. Add a user heap before bringing up larger utilities.
 
 - [ ] **Grow the per-process descriptor table.** Today each process has 16
   slots, including stdin, stdout, and stderr. Let the table grow on demand
@@ -28,10 +27,10 @@ bringing up larger utilities.
   127 bytes, and FAT32 lookup supports ASCII 8.3 components. A larger path
   limit allows deeper directory trees. Long filename support allows longer
   individual names. [File I/O](FILEIO.md#fat32-scope)
-- [ ] **Expand writable user memory.** The loader uses one 4 MiB user
-  address window and maps one 4 KiB writable stack page alongside read-only
-  program text. Add writable program data and a user heap, then revisit
-  stack sizing and the address-space layout. [Address spaces](../src/address_space.c)
+- [ ] **Expand writable user memory.** The executable loader now maps
+  writable data and zero-filled sections. The process still has one 4 KiB
+  stack page within one 4 MiB user window. Add a user heap, then revisit
+  stack sizing and the address-space layout. [Address spaces](MEMORY.md#private-user-address-spaces)
 
 ## Reading order
 
@@ -70,10 +69,9 @@ The technical guides explain current behavior and limitations for any reader.
    without reserving backing pages. Boot configures the PS/2 keyboard before
    enabling interrupts. Normal boot mounts the embedded FAT32 volume as
    `boot:`, starts the scheduler and terminal worker, launches the
-   built-in `hello` process, and retires the bootstrap context. The process
-   prompts for a name, prints a greeting after Enter, and exits. The kernel
-   idles when no process is runnable. Test builds retain the bootstrap idle
-   loop for fixtures.
+   `cmd.x` shell from the volume, and retires the bootstrap context. The
+   kernel idles when no process is runnable. Test builds retain the bootstrap
+   idle loop for fixtures.
 
 The order is part of correctness: early C cannot use zero-initialized globals
 before `.bss` is cleared, PMM needs the normalized reservations, and VMM needs
@@ -96,10 +94,11 @@ when the infrastructure and allocators are ready.
 | `src/keyboard.c` | PS/2 IRQ input, scancode buffering, and blocking reads |
 | `src/terminal.c` | Console line editing, echo, and completed-line reads |
 | `src/file.c` | Object-backed open files and descriptor tables |
-| `src/fileio/` | Named volumes, embedded RAM disk, and read-only FAT32 |
+| `src/fileio/` | Named volumes, embedded RAM disk, read-only FAT32, and executable loading |
 | `asm/interrupts.asm`, `src/interrupts.c` | Hardware entry/exit and exception diagnostics |
 | `asm/threads.asm`, `src/scheduler.c` | Kernel thread entry, scheduling, and stack lifetime |
 | `user/hello.asm`, `asm/builtin_program.asm` | Separately linked user program embedded in the kernel image |
+| `user/cmd.c`, `user/cmd_start.asm` | Freestanding command shell packed into the boot volume |
 | `src/address_space.c` | Private user address-space construction and teardown |
 | `src/process.c` | Process object ownership of address spaces and descriptor tables |
 | `src/kernel.c` | Initialization order, timer bookkeeping, and user program launch |
@@ -113,10 +112,11 @@ ownership of either the virtual slot or the physical frame.
 
 The kernel runs on one CPU with a preemptive scheduler that can create workers
 at runtime and reclaim their stacks when they return. The scheduler can also
-run a built-in image in ring 3 via `start_process()`. Core shared services
+start a built-in image via `start_process()` or load an executable from a
+volume via `start_process_from_path()`. Core shared services
 exclude preemption internally on that CPU. Virtual
 addresses below `0x10000000` belong to the kernel. Private user directories
-can map the built-in image and stack above that boundary. This boundary says
+map program sections and the stack above that boundary. This boundary says
 nothing about where the kernel's physical RAM must come from.
 
 VMM can return zeroed, virtually contiguous allocations in units of 4 KiB.

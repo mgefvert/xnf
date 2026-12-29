@@ -1,7 +1,7 @@
 # Kernel threads and user contexts
 
 XNF has a single-CPU scheduler. Normal boot starts the terminal input worker
-and built-in `hello` process after initializing memory and I/O. The worker
+and loads the `cmd.x` shell after initializing memory and I/O. The worker
 sleeps on the keyboard wait queue when there are no keys to process. Test
 builds retain the bootstrap idle loop so
 host-selected allocator and scheduler fixtures can start from a clean state.
@@ -32,7 +32,8 @@ the private address space and [descriptor table](IO.md#standard-descriptors).
 Its single user thread holds one reference and owns a worker slot and 16 KiB
 supervisor stack. Startup publishes the thread after setup and rolls back
 partial initialization on failure. Processes begin in ring 3 with IF set and
-IOPL zero.
+IOPL zero. `start_process_from_path()` reads and validates an [XNF executable](FILEIO.md#xnf-executables)
+before using the same scheduler path.
 
 The bootstrap context retains its existing stack and can also sleep. Normal
 boot calls `scheduler_finish_bootstrap()` after startup, permanently removing
@@ -166,7 +167,7 @@ repeated process cleanup. The host compares the full PMM and VMM ownership
 bitmaps before and after the run.
 Expected test artifacts remain in the build directory.
 
-`python tests/hello_qemu.py --build cmake-build-debug` checks the greeting
-in 128/512 MiB guests, including quiet idle while waiting and after exit,
-timer progress, and bootstrap retirement. Running it against
-`cmake-build-tests` also checks type-ahead and process page reclamation.
+`python tests/hello_qemu.py --build cmake-build-tests` checks the built-in
+greeting in 128/512 MiB guests, including quiet idle while waiting and after
+exit, timer progress, bootstrap retirement, type-ahead, and process page
+reclamation.

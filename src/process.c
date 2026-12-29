@@ -21,12 +21,12 @@ static void destroy_process(void *body)
 
 static const ObjectType process_type = {"Process", sizeof(Process), destroy_process};
 
-Process *process_create(const ProcessImage *image)
+Process *process_create(const ProcessLoadImage *image)
 {
     /* Reserve the page-sized resources before growing the heap. This lets
        the heap fall back to one page under tight physical memory. */
     ProcessAddressSpace space = {0};
-    if (!address_space_create(&space, image))
+    if (!address_space_load(&space, image))
         return 0;
 
     Object *object;

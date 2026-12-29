@@ -12,6 +12,7 @@
    Its single user thread owns the worker slot, kernel stack, and Process reference.
    It can run before this call returns. Failure publishes no process. */
 bool start_process(const ProcessImage *image);
+bool start_process_from_path(StringView path);
 
 /* Borrow the running process's address space for a kernel operation. */
 const ProcessAddressSpace *process_current_address_space(void);

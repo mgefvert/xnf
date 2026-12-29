@@ -17,6 +17,18 @@ def chain_fixture(build):
     docs.mkdir(parents=True, exist_ok=True)
     (docs / 'bad.txt').write_bytes(b'cyclic')
     (docs / 'chain.txt').write_bytes(b'A' * 512 + b'B' * 512 + b'C')
+    executable = (build / 'cmd.x').read_bytes()
+    pe = struct.unpack_from('<I', executable, 60)[0]
+    optional = pe + 24
+    sections = optional + struct.unpack_from('<H', executable, pe + 20)[0]
+    overlap = bytearray(executable)
+    # Give the second section the first section's RVA.
+    overlap[sections + 40 + 12:sections + 40 + 16] = executable[sections + 12:sections + 16]
+    (root / 'overlap.x').write_bytes(overlap)
+    truncated = bytearray(executable)
+    # Keep the file intact but make a section's declared raw range extend beyond EOF.
+    struct.pack_into('<I', truncated, sections + 16, len(executable))
+    (root / 'badraw.x').write_bytes(truncated)
     payload = build / 'fileio-chains.bin'
     builder = Path(__file__).resolve().parents[1] / 'cmake' / 'build_boot_volume.py'
     subprocess.run([sys.executable, str(builder), str(root), str(payload)], check=True)
@@ -26,11 +38,24 @@ def chain_fixture(build):
     reserved, copies = struct.unpack_from('<HB', sectors[0], 14)
     fat_size = struct.unpack_from('<I', sectors[0], 36)[0]
     first_data = reserved + copies * fat_size
-    # The fixture allocates root, docs, bad.txt, and chain.txt in that order.
-    bad, first, second, last = 4, 5, 6, 7
+    # Find directory and file clusters from their entries, independently of root order.
+    def cluster(data, name):
+        for offset in range(0, 512, 32):
+            if data[offset:offset + 11] == name:
+                high = struct.unpack_from('<H', data, offset + 20)[0]
+                low = struct.unpack_from('<H', data, offset + 26)[0]
+                return high << 16 | low
+        raise AssertionError(name)
+
+    docs_cluster = cluster(sectors[first_data], b'DOCS       ')
+    entries = sectors[first_data + docs_cluster - 2]
+    bad = cluster(entries, b'BAD     TXT')
+    first = cluster(entries, b'CHAIN   TXT')
+    second, last = first + 1, first + 2
     for copy in range(copies):
         fat = sectors[reserved + copy * fat_size]
-        struct.pack_into('<IIII', fat, bad * 4, bad, last, 0x0fffffff, second)
+        for number, following in ((bad, bad), (first, last), (last, second), (second, 0x0fffffff)):
+            struct.pack_into('<I', fat, number * 4, following)
     second_lba, last_lba = first_data + second - 2, first_data + last - 2
     sectors[second_lba], sectors[last_lba] = sectors[last_lba], sectors[second_lba]
     payload.write_bytes(raw[:4] + b''.join(struct.pack('<I', lba) + data
@@ -89,6 +114,6 @@ if __name__ == '__main__':
     env = configure(__doc__)
     assert env.gdb.exists(), 'File I/O checks require GDB; pass --gdb PATH'
     fixture = chain_fixture(env.build)
-    assert fixture.stat().st_size <= 8192
+    assert fixture.stat().st_size <= 16384
     for memory in (128, 512):
         run_case(env, memory, fixture)

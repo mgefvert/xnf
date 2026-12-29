@@ -14,7 +14,8 @@ typedef struct Process {
 } Process;
 
 /* Return one owned reference to a fully initialized, inactive process. */
-Process *process_create(const ProcessImage *image);
+Process *process_create(const ProcessLoadImage *image);
+bool process_start_image(const ProcessLoadImage *image);
 
 /* Release the reference after switching away from the process directory. */
 void process_release(Process *process);

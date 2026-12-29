@@ -17,6 +17,7 @@ enum {
 typedef struct FileOperations {
     int (*read)(Object *file, uint8_t *buffer, uint32_t size);
     int (*write)(Object *file, const uint8_t *buffer, uint32_t size);
+    int (*readdir)(Object *file, XnfDirEntry *entry);
 } FileOperations;
 
 typedef struct FileTable {
@@ -26,7 +27,7 @@ typedef struct FileTable {
 /* Install standard descriptors into an empty, privately owned table. */
 bool file_table_init_console(FileTable *table);
 void file_table_release(FileTable *table);
-int file_table_open(FileTable *table, StringView path);
+int file_table_open(FileTable *table, StringView path, bool directory);
 int file_table_close(FileTable *table, uint32_t descriptor);
 
 /* Return an owned reference or null. The caller keeps the table stable. */

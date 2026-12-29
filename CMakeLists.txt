@@ -50,15 +50,16 @@ set(USER_HELLO_BIN "${CMAKE_BINARY_DIR}/user_hello.bin")
 set(BUILTIN_PROGRAM_OBJECT "${CMAKE_BINARY_DIR}/builtin_program.obj")
 set(BOOT_VOLUME_BIN "${CMAKE_BINARY_DIR}/boot_volume.bin")
 set(BOOT_VOLUME_OBJECT "${CMAKE_BINARY_DIR}/boot_volume.obj")
+set(USER_CMD "${CMAKE_BINARY_DIR}/cmd.x")
 
 set(BOOT_VOLUME_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/disks/boot")
 file(GLOB_RECURSE BOOT_VOLUME_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES true "${BOOT_VOLUME_SOURCE}/*")
 add_custom_command(
     OUTPUT "${BOOT_VOLUME_BIN}"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_boot_volume.py"
-        "${BOOT_VOLUME_SOURCE}" "${BOOT_VOLUME_BIN}"
+        "${BOOT_VOLUME_SOURCE}" "${BOOT_VOLUME_BIN}" "${USER_CMD}"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_boot_volume.py"
-        "${BOOT_VOLUME_SOURCE}" ${BOOT_VOLUME_FILES}
+        "${BOOT_VOLUME_SOURCE}" ${BOOT_VOLUME_FILES} "${USER_CMD}"
     VERBATIM
 )
 add_custom_command(
@@ -157,6 +158,25 @@ if(XNF_BUILD_TESTS)
     list(APPEND KERNEL_C_FLAGS -DXNF_BUILD_TESTS=1)
 endif()
 target_compile_options(kernel_c_model PRIVATE ${KERNEL_C_FLAGS})
+
+add_library(cmd_c_model OBJECT EXCLUDE_FROM_ALL user/cmd.c)
+target_include_directories(cmd_c_model PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/inc")
+target_compile_options(cmd_c_model PRIVATE ${KERNEL_C_FLAGS} -Os)
+set(CMD_START_OBJECT "${CMAKE_BINARY_DIR}/cmd_start.obj")
+set(CMD_C_OBJECT "${CMAKE_BINARY_DIR}/cmd_c.obj")
+add_custom_command(
+    OUTPUT "${USER_CMD}"
+    BYPRODUCTS "${CMD_START_OBJECT}" "${CMD_C_OBJECT}"
+    COMMAND "${NASM_EXECUTABLE}" -f win32 -o "${CMD_START_OBJECT}" "${CMAKE_CURRENT_SOURCE_DIR}/user/cmd_start.asm"
+    COMMAND "${KERNEL_C_COMPILER}" ${KERNEL_C_FLAGS} -Os
+        "-I${CMAKE_CURRENT_SOURCE_DIR}/inc" -c "${CMAKE_CURRENT_SOURCE_DIR}/user/cmd.c" -o "${CMD_C_OBJECT}"
+    COMMAND "${KERNEL_LINKER}" -mi386pe "--image-base=${USER_IMAGE_BASE}" --subsystem native
+        --disable-reloc-section --disable-dynamicbase --no-insert-timestamp --strip-all
+        "--defsym=USER_IMAGE_BASE=${USER_IMAGE_BASE}" "-T${CMAKE_CURRENT_SOURCE_DIR}/user/cmd.ld"
+        -o "${USER_CMD}" "${CMD_START_OBJECT}" "${CMD_C_OBJECT}"
+    DEPENDS user/cmd.c user/cmd_start.asm user/cmd.ld inc/xnf_abi.h inc/types.h
+    VERBATIM
+)
 
 set(KERNEL_C_OBJECTS)
 # Each custom compile is the real build; kernel_c_model exists only for the IDE.

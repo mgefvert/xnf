@@ -181,7 +181,7 @@ bool scheduler_create(KernelThreadEntry entry)
     return created;
 }
 
-static bool create_user_thread(Thread *thread, const ProcessImage *image)
+static bool create_user_thread(Thread *thread, const ProcessLoadImage *image)
 {
     void *stack = vmm_alloc_pages(STACK_PAGES);
     if (!stack)
@@ -210,6 +210,15 @@ static bool create_user_thread(Thread *thread, const ProcessImage *image)
 }
 
 bool start_process(const ProcessImage *image)
+{
+    if (!image)
+        return false;
+    ProcessSegment segment = process_text_segment(image);
+    ProcessLoadImage load = {image->entry, &segment, 1};
+    return process_start_image(&load);
+}
+
+bool process_start_image(const ProcessLoadImage *image)
 {
     preempt_disable();
     Thread *thread = find_free_thread();

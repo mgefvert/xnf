@@ -1,5 +1,5 @@
 /*
- * Kernel initialization and launch of the built-in user program.
+ * Kernel initialization and launch of the boot-volume command shell.
  * Orders memory-manager handovers and keeps console work outside IRQ handlers.
  */
 
@@ -36,16 +36,23 @@ void timer_handler(void)
 #endif
 }
 
-/* Test guests may redirect here after initialization without changing their
-   default allocator fixtures. */
-void kernel_demo_start(void)
+static void start_terminal(void)
 {
     __asm__ volatile ("sti" : : : "memory");
     if (!scheduler_start(0, 0)) kernel_panic("Scheduler", "startup failed");
     if (!terminal_start()) kernel_panic("Terminal", "worker startup failed");
+}
+
+#ifdef XNF_BUILD_TESTS
+/* Test guests may redirect here after initialization without changing their
+   default allocator fixtures. */
+void kernel_demo_start(void)
+{
+    start_terminal();
     if (!start_process(&builtin_hello_image)) kernel_panic("Process", "hello startup failed");
     scheduler_finish_bootstrap();
 }
+#endif
 
 void kernel_main(void)
 {
@@ -95,6 +102,9 @@ void kernel_main(void)
         interrupts_enable_and_halt();
     }
 #else
-    kernel_demo_start();
+    start_terminal();
+    if (!start_process_from_path(STRING_VIEW_LITERAL("boot:\\cmd.x")))
+        kernel_panic("Process", "cmd.x startup failed");
+    scheduler_finish_bootstrap();
 #endif
 }

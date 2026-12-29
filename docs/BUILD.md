@@ -79,8 +79,10 @@ belong in the build directory. The source tree holds source and build scripts.
 The build runs `cmake/build_boot_volume.py` on [disks/boot](../disks/boot)
 to generate `boot_volume.bin` in the build directory. NASM embeds its sparse
 sectors in the kernel's read-only data. Editing, adding, or removing files
-rebuilds the payload. See [file I/O](FILEIO.md) for the disk format and how
-the kernel mounts it.
+rebuilds the payload. The build also links [user/cmd.c](../user/cmd.c) and
+its assembly entry point as `cmd.x` with the MinGW PE32 linker, then adds
+that generated executable to the volume root. See [file I/O](FILEIO.md)
+for the loader and shell.
 
 ### Built-in user program
 
@@ -111,9 +113,8 @@ cmake --build cmake-build-debug --target run
 
 Equivalently, launch QEMU with `-drive format=raw,file=PATH_TO_BUILD/xnf.img`.
 The normal image should report memory initialization and paging success, reach
-`Kernel started.`, and prompt with `Name? `. Type a name and press Enter
-to see `HELLO name!`. The console stays quiet while waiting and after the
-process exits. XNF assumes the BIOS VGA
+`Kernel started.`, and prompt with `boot:\>`. Try `ls`, `cat readme.txt`,
+or `cd docs`. XNF assumes the BIOS VGA
 text mode; see [I/O](IO.md) and
 [interrupts](INTERRUPTS.md).
 
@@ -133,7 +134,7 @@ cmake -S . -B cmake-build-tests -DXNF_BUILD_TESTS=ON
 cmake --build cmake-build-tests
 python tests/boot_qemu.py --build cmake-build-debug
 python tests/boot_qemu.py --build cmake-build-tests
-python tests/hello_qemu.py --build cmake-build-debug
+python tests/cmd_qemu.py --build cmake-build-debug
 python tests/hello_qemu.py --build cmake-build-tests
 python tests/fileio_qemu.py --build cmake-build-tests
 python tests/pmm_qemu.py --build cmake-build-tests
@@ -162,7 +163,9 @@ preemption with return to user code. They also verify invalid syscall
 arguments and descriptor permissions. Process cleanup tests cover two live
 processes, normal exit, user faults, and partial startup failure, checking
 that heap and page ownership return to baseline.
-The hello checks inject PS/2 keys after observing the greeting process on the
+The shell checks use the normal image and inject PS/2 keys to exercise
+directory enumeration, file reads, directory changes, and exit. The hello
+checks use the test build and inject PS/2 keys after observing the greeting process on the
 terminal wait queue. They verify echoed edits while the read stays blocked
 and a greeting after Enter. Test builds also confirm that a complete line
 can be queued before launching the reader. Both cases check the greeting,

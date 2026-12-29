@@ -6,14 +6,8 @@
 #include "process.h"
 
 enum {
-    SYS_WRITE = 1,
-    SYS_EXIT = 2,
-    SYS_READ = 3,
-    SYS_OPEN = 4,
-    SYS_CLOSE = 5,
     SYS_BAD_ADDRESS = -14,
-    SYS_UNKNOWN_CALL = -38,
-    IO_MAX = 256
+    SYS_UNKNOWN_CALL = -38
 };
 
 static int transfer(const ProcessAddressSpace *space, const SavedRegisters *registers,
@@ -21,7 +15,7 @@ static int transfer(const ProcessAddressSpace *space, const SavedRegisters *regi
 {
     uint32_t address = registers->ecx;
     uint32_t size = registers->edx;
-    if (size > IO_MAX)
+    if (size > XNF_IO_MAX)
         return FILE_INVALID;
     if (!size)
         return 0;
@@ -32,7 +26,7 @@ static int transfer(const ProcessAddressSpace *space, const SavedRegisters *regi
 
     /* The syscall frame, temporary buffer, and owned file reference stay
        live on this process's supervisor stack while it waits for input. */
-    uint8_t buffer[IO_MAX];
+    uint8_t buffer[XNF_IO_MAX];
     __asm__ volatile ("sti" : : : "memory");
     int count = operations->read(file, buffer, size);
     __asm__ volatile ("cli" : : : "memory");
@@ -55,7 +49,8 @@ static int descriptor_io(FileTable *files, const ProcessAddressSpace *space,
     return result;
 }
 
-static int open_path(FileTable *files, const ProcessAddressSpace *space, uint32_t address, uint32_t length)
+static int open_path(FileTable *files, const ProcessAddressSpace *space, uint32_t address, uint32_t length,
+                     bool directory)
 {
     char path[FILE_PATH_MAX];
     if (!length || length > sizeof(path))
@@ -65,8 +60,30 @@ static int open_path(FileTable *files, const ProcessAddressSpace *space, uint32_
     kmemcpy_checked(path, sizeof(path), (const char *)address, length);
     /* Directory scans can span many sectors. This process alone owns its table. */
     __asm__ volatile ("sti" : : : "memory");
-    int result = file_table_open(files, string_view(path, length));
+    int result = file_table_open(files, string_view(path, length), directory);
     __asm__ volatile ("cli" : : : "memory");
+    return result;
+}
+
+static int read_dir(FileTable *files, const ProcessAddressSpace *space, uint32_t descriptor, uint32_t address)
+{
+    Object *file = file_table_acquire(files, descriptor);
+    if (!file)
+        return FILE_BAD_DESCRIPTOR;
+    const FileOperations *ops = file_operations(file);
+    int result = FILE_BAD_DESCRIPTOR;
+    if (ops && ops->readdir) {
+        result = SYS_BAD_ADDRESS;
+        XnfDirEntry entry;
+        if (address_space_user_access(space, address, sizeof(entry), true)) {
+            __asm__ volatile ("sti" : : : "memory");
+            result = ops->readdir(file, &entry);
+            __asm__ volatile ("cli" : : : "memory");
+            if (result > 0)
+                kmemcpy_checked((void *)address, sizeof(entry), &entry, sizeof(entry));
+        }
+    }
+    object_release(file);
     return result;
 }
 
@@ -86,7 +103,12 @@ void syscall_handler(InterruptFrame *frame)
         registers->eax = descriptor_io(files, space, registers, registers->eax == SYS_READ);
         return;
     case SYS_OPEN:
-        registers->eax = open_path(files, space, registers->ebx, registers->ecx);
+    case SYS_OPENDIR:
+        registers->eax = open_path(files, space, registers->ebx, registers->ecx,
+                                   registers->eax == SYS_OPENDIR);
+        return;
+    case SYS_READDIR:
+        registers->eax = read_dir(files, space, registers->ebx, registers->ecx);
         return;
     case SYS_CLOSE:
         registers->eax = file_table_close(files, registers->ebx);

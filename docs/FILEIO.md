@@ -2,7 +2,7 @@
 
 Normal boot mounts the embedded FAT32 volume as **boot:** before starting the
 scheduler. The volume supplies read-only system data from [disks/boot](../disks/boot).
-The build currently ships `readme.txt`. The BIOS still loads the kernel from
+The build ships `readme.txt` and the [command shell](#xnf-executables). The BIOS still loads the kernel from
 its boot device. At runtime, `boot:` reads the kernel-resident payload.
 
 ## Drive names and ownership
@@ -30,6 +30,13 @@ Calls use `int 0x80`, the call number in EAX, and the result in EAX.
 | `open` (4) | EBX points to the path bytes and ECX gives their length (1–127, without a terminator). Returns the lowest free descriptor. |
 | `read` (3) | EBX is the descriptor, ECX points to the buffer, and EDX is the byte capacity (0–256). Returns bytes read, or zero at regular-file EOF. |
 | `close` (5) | EBX is the descriptor. Returns zero and frees the slot for reuse. |
+| `opendir` (6) | Takes the same path arguments as `open` and returns a directory descriptor. |
+| `readdir` (7) | EBX is the directory descriptor and ECX points to a writable `XnfDirEntry`. Returns 1 for an entry and 0 at end. |
+
+Use `close` for both types of descriptor. Directory entries contain a
+null-terminated lowercase short name in a 13-byte array and a one-byte
+directory flag. The iterator skips deleted records, volume labels, long-name
+records, and FAT's dot entries.
 
 Errors are negative. Open reports `-2` for a missing file, `-5` for invalid
 filesystem data encountered during lookup, `-12` for exhausted object
@@ -45,7 +52,8 @@ table and retains its terminal behavior.
 The reader supports regular files, subdirectory traversal, and case-insensitive
 ASCII 8.3 components. It checks the active FAT, cluster ranges, and chain
 lengths, and reads only up to the file size. Absolute paths use backslashes.
-Long file names, directory listing, writes, and relative paths are future work.
+Long file names and writes are future work. The shell resolves relative
+paths against its own current directory before invoking the kernel.
 
 The [image builder](../cmake/build_boot_volume.py) emits a little-endian
 logical sector count followed by sorted records consisting of a 32-bit LBA
@@ -54,8 +62,26 @@ valid FAT32 geometry in the conventional-memory BIOS load window. The builder
 rejects filenames outside the supported 8.3 subset and case-folded name
 collisions.
 
+## XNF executables
+
+Normal boot starts `boot:\cmd.x` through `start_process_from_path()`. XNF
+`.x` binaries use fixed-base i386 PE32 as a container and XNF's `int 0x80`
+ABI at runtime. The loader stages a bounded file, checks header and section
+ranges, requires a valid entry in an executable section, and copies the
+sections into the new process's address space. Supported images use base
+`0x10000000`, 4 KiB section alignment, and empty PE data directories.
+The loader applies page write permissions. Non-PAE paging provides no NX bit.
+Failed loads release the staging buffer and file reference.
+
+The shell starts at `boot:\`. Built-in commands are `ls [directory]`,
+`cat file`, `cd [directory]`, and `exit`. The shell accepts forward or
+backslashes and resolves `.` and `..` within the boot drive.
+
 `python tests/fileio_qemu.py --build cmake-build-tests` checks the embedded
 file from ring 3 at 128 and 512 MiB. The suite also mounts a separate RAM
-fixture to check subdirectories, fragmented reads, and corrupt-chain rejection.
+fixture to check subdirectories, fragmented reads, corrupt-chain rejection,
+and malformed executable rejection without resource leaks.
 It checks that unmount preserves existing opens and that close and process exit
 release descriptor and volume references.
+`python tests/cmd_qemu.py --build cmake-build-debug` boots the shell and
+exercises its commands through PS/2 input.

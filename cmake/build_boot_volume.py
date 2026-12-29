@@ -49,7 +49,7 @@ def boot_sector():
     return boot
 
 
-def build(source):
+def build(source, extra_files=()):
     sectors = {}
     fat = [0x0FFFFFF8, EOC]
 
@@ -73,7 +73,10 @@ def build(source):
 
     def directory(path, parent, root=False):
         children = {}
-        for child in sorted(path.iterdir()):
+        sources = list(path.iterdir())
+        if root:
+            sources.extend(extra_files)
+        for child in sorted(sources):
             if child.is_symlink() or not (child.is_file() or child.is_dir()):
                 raise ValueError(f'{child}: expected a regular file or directory')
             name = short_name(child)
@@ -120,6 +123,6 @@ def build(source):
 
 if __name__ == '__main__':
     try:
-        Path(sys.argv[2]).write_bytes(build(Path(sys.argv[1])))
+        Path(sys.argv[2]).write_bytes(build(Path(sys.argv[1]), map(Path, sys.argv[3:])))
     except (OSError, ValueError) as error:
         raise SystemExit(str(error)) from error

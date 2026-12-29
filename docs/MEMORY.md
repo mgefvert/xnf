@@ -208,15 +208,17 @@ an inactive page directory whose first 64 entries reference the shared,
 supervisor-only kernel tables. Kernel mappings added through VMM are visible in
 every such directory because those entries reference the same tables.
 
-One private table covers `[0x10000000, 0x10400000)`. The loader copies the
-image to page-aligned, read-only user text pages within that range. The top
-of the range is the initial user ESP. The page immediately below ESP is a
-writable, zeroed stack, with an unmapped guard page below it. User text and
-stack have the USER bit set in both translation levels. Other user entries
-remain zero.
+One private table covers `[0x10000000, 0x10400000)`. The built-in image
+uses read-only text pages. `address_space_load()` also accepts page-aligned,
+nonoverlapping segments for [file-backed executables](FILEIO.md#xnf-executables).
+It copies initialized bytes, leaves the rest zero, and sets write permission
+on writable segments. The top of the range is the initial user ESP. The
+page immediately below ESP is a writable, zeroed stack, with an unmapped
+guard page below it. Program pages and the stack have the USER bit set in
+both translation levels. Other user entries remain zero.
 
 VMM owns a single zeroed supervisor allocation for the directory, private
-table, stack, and text. The loader looks up each alias's physical address
+table, stack, and program segments. The loader looks up each alias's physical address
 independently, since VMM frames can be scattered. User mappings borrow those
 frames. An allocation failure leaves the descriptor and page ownership
 unchanged. Upon teardown, the owner must first remove all references that could

@@ -102,33 +102,56 @@ typedef struct DirectoryEntry {
     uint8_t attributes;
 } DirectoryEntry;
 
-static int find_entry(const Fat32 *fat, uint32_t cluster, const uint8_t name[11], DirectoryEntry *entry)
+/* Return a live short record, zero at end, or a negative I/O error. */
+static int directory_record(const Fat32 *fat, Fat32Directory *cursor, uint8_t record[DIR_BYTES])
 {
     uint8_t bytes[DISK_SECTOR_BYTES];
-    /* A directory cannot visit more data clusters than exist on the volume. */
-    for (uint32_t visited = 0; visited < fat->clusters; ++visited) {
-        uint32_t first = cluster_sector(fat, cluster);
-        for (uint32_t sector = 0; sector < fat->sectors_per_cluster; ++sector) {
-            if (!ramdisk_read(&fat->disk, first + sector, bytes))
+    uint32_t loaded = (uint32_t)-1;
+    while (cursor->cluster) {
+        if (cursor->offset == fat->sectors_per_cluster * DISK_SECTOR_BYTES) {
+            int next = next_cluster(fat, cursor->cluster);
+            if (next < 0)
+                return next;
+            /* A valid directory cannot visit more clusters than the volume has. */
+            if (next && cursor->visited + 1 >= fat->clusters)
                 return FILE_IO_ERROR;
-            for (uint32_t offset = 0; offset < sizeof(bytes); offset += DIR_BYTES) {
-                const uint8_t *record = bytes + offset;
-                if (!record[0])
-                    return FILE_NOT_FOUND;
-                if (record[0] == 0xe5 || (record[11] & DIR_LABEL) || kmemcmp(name, record, 11))
-                    continue;
-                entry->cluster = ((le16(record + 20) << 16) | le16(record + 26)) & FAT_MASK;
-                entry->size = le32(record + 28);
-                entry->attributes = record[11];
-                return 0;
-            }
+            cursor->cluster = (uint32_t)next;
+            cursor->offset = 0;
+            ++cursor->visited;
+            continue;
         }
-        int next = next_cluster(fat, cluster);
-        if (next <= 0)
-            return next ? next : FILE_NOT_FOUND;
-        cluster = (uint32_t)next;
+        uint32_t sector = cluster_sector(fat, cursor->cluster) + cursor->offset / DISK_SECTOR_BYTES;
+        if (sector != loaded && !ramdisk_read(&fat->disk, sector, bytes))
+            return FILE_IO_ERROR;
+        loaded = sector;
+        const uint8_t *raw = bytes + cursor->offset % DISK_SECTOR_BYTES;
+        cursor->offset += DIR_BYTES;
+        if (!raw[0]) {
+            cursor->cluster = 0;
+            return 0;
+        }
+        if (raw[0] == 0xe5 || (raw[11] & DIR_LABEL))
+            continue;
+        kmemcpy_checked(record, DIR_BYTES, raw, DIR_BYTES);
+        return 1;
     }
-    return FILE_IO_ERROR;
+    return 0;
+}
+
+static int find_entry(const Fat32 *fat, uint32_t cluster, const uint8_t name[11], DirectoryEntry *entry)
+{
+    Fat32Directory cursor = {.cluster = cluster};
+    uint8_t record[DIR_BYTES];
+    int result;
+    while ((result = directory_record(fat, &cursor, record)) > 0) {
+        if (kmemcmp(name, record, 11))
+            continue;
+        entry->cluster = ((le16(record + 20) << 16) | le16(record + 26)) & FAT_MASK;
+        entry->size = le32(record + 28);
+        entry->attributes = record[11];
+        return 0;
+    }
+    return result ? result : FILE_NOT_FOUND;
 }
 
 static bool file_chain_valid(const Fat32 *fat, uint32_t cluster, uint32_t size)
@@ -150,9 +173,13 @@ static bool file_chain_valid(const Fat32 *fat, uint32_t cluster, uint32_t size)
     return next_cluster(fat, cluster) == 0;
 }
 
-int fat32_open(const Fat32 *fat, StringView path, uint32_t *cluster, uint32_t *size)
+static int resolve_entry(const Fat32 *fat, StringView path, DirectoryEntry *entry)
 {
     uint32_t directory = fat->root;
+    if (!path.length) {
+        *entry = (DirectoryEntry){directory, 0, DIR_DIRECTORY};
+        return 0;
+    }
     uint32_t start = 0;
     for (;;) {
         uint32_t end = start;
@@ -161,26 +188,77 @@ int fat32_open(const Fat32 *fat, StringView path, uint32_t *cluster, uint32_t *s
         uint8_t name[11];
         if (!short_name(string_view(path.data + start, end - start), name))
             return FILE_INVALID;
-        DirectoryEntry entry;
-        int result = find_entry(fat, directory, name, &entry);
+        int result = find_entry(fat, directory, name, entry);
         if (result < 0)
             return result;
-        if (end == path.length) {
-            if (entry.attributes & DIR_DIRECTORY)
-                return FILE_INVALID;
-            if (!file_chain_valid(fat, entry.cluster, entry.size))
-                return FILE_IO_ERROR;
-            *cluster = entry.cluster;
-            *size = entry.size;
+        if (end == path.length)
             return 0;
-        }
-        if (!(entry.attributes & DIR_DIRECTORY))
+        if (!(entry->attributes & DIR_DIRECTORY))
             return FILE_NOT_FOUND;
-        if (!data_cluster(fat, entry.cluster))
+        if (!data_cluster(fat, entry->cluster))
             return FILE_IO_ERROR;
-        directory = entry.cluster;
+        directory = entry->cluster;
         start = end + 1;
     }
+}
+
+int fat32_open(const Fat32 *fat, StringView path, uint32_t *cluster, uint32_t *size)
+{
+    DirectoryEntry entry;
+    int result = resolve_entry(fat, path, &entry);
+    if (result < 0)
+        return result;
+    if (entry.attributes & DIR_DIRECTORY)
+        return FILE_INVALID;
+    if (!file_chain_valid(fat, entry.cluster, entry.size))
+        return FILE_IO_ERROR;
+    *cluster = entry.cluster;
+    *size = entry.size;
+    return 0;
+}
+
+int fat32_opendir(const Fat32 *fat, StringView path, Fat32Directory *directory)
+{
+    DirectoryEntry entry;
+    int result = resolve_entry(fat, path, &entry);
+    if (result < 0)
+        return result;
+    if (!(entry.attributes & DIR_DIRECTORY))
+        return FILE_INVALID;
+    if (!data_cluster(fat, entry.cluster))
+        return FILE_IO_ERROR;
+    *directory = (Fat32Directory){.cluster = entry.cluster};
+    return 0;
+}
+
+int fat32_readdir(const Fat32 *fat, Fat32Directory *directory, XnfDirEntry *entry)
+{
+    uint8_t raw[DIR_BYTES];
+    int result;
+    while ((result = directory_record(fat, directory, raw)) > 0) {
+        if (raw[0] == '.')
+            continue;
+        XnfDirEntry decoded = {.directory = (raw[11] & DIR_DIRECTORY) != 0};
+        uint32_t last = 11, base = 8, length = 0;
+        while (last > 8 && raw[last - 1] == ' ')
+            --last;
+        while (base && raw[base - 1] == ' ')
+            --base;
+        for (uint32_t i = 0; i < last; ++i) {
+            if (i >= base && i < 8)
+                continue;
+            if (i == 8)
+                decoded.name[length++] = '.';
+            uint8_t c = raw[i];
+            decoded.name[length++] = c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : (char)c;
+        }
+        uint8_t name[11];
+        if (!short_name(string_view(decoded.name, length), name) || kmemcmp(name, raw, 11))
+            continue;
+        *entry = decoded;
+        return 1;
+    }
+    return result;
 }
 
 int fat32_read(const Fat32 *fat, uint32_t *cluster, uint32_t offset, uint8_t *buffer, uint32_t size)

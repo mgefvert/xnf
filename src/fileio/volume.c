@@ -68,7 +68,7 @@ int volume_unmount(StringView drive)
     return result == OBJECT_OK ? 0 : FILE_NO_DEVICE;
 }
 
-int volume_open(StringView path, VolumeFile *file)
+static int resolve_volume(StringView path, Object **object, StringView *relative)
 {
     if (path.length > FILE_PATH_MAX)
         return FILE_INVALID;
@@ -76,27 +76,56 @@ int volume_open(StringView path, VolumeFile *file)
     uint32_t i = 0;
     while (i < path.length && path.data[i] != ':')
         ++i;
-    if (!i || i + 2 >= path.length || path.data[i + 1] != '\\')
+    if (!i || i + 2 > path.length || path.data[i + 1] != '\\')
         return FILE_INVALID;
 
     char key[OBJECT_NAME_MAX];
     if (!volume_key(string_view(path.data, i), key))
         return FILE_INVALID;
-    Object *object;
-    ObjectResult lookup = object_lookup(string_view(key, VOLUME_PREFIX + i), &volume_type, &object);
+    ObjectResult lookup = object_lookup(string_view(key, VOLUME_PREFIX + i), &volume_type, object);
     if (lookup != OBJECT_OK)
         return lookup == OBJECT_REFERENCE_LIMIT ? FILE_NO_MEMORY : FILE_NO_DEVICE;
 
-    VolumeFile opened = {.volume = object};
-    int result = fat32_open(object_body(object, &volume_type),
-                            string_view(path.data + i + 2, path.length - i - 2),
-                            &opened.cluster, &opened.size);
+    *relative = string_view(path.data + i + 2, path.length - i - 2);
+    return 0;
+}
+
+int volume_open(StringView path, VolumeFile *file)
+{
+    VolumeFile opened;
+    StringView relative;
+    int result = resolve_volume(path, &opened.volume, &relative);
+    if (result < 0)
+        return result;
+    result = fat32_open(object_body(opened.volume, &volume_type), relative, &opened.cluster, &opened.size);
     if (result < 0) {
-        object_release(object);
+        object_release(opened.volume);
         return result;
     }
+    opened.offset = 0;
     *file = opened;
     return 0;
+}
+
+int volume_opendir(StringView path, VolumeDirectory *directory)
+{
+    VolumeDirectory opened;
+    StringView relative;
+    int result = resolve_volume(path, &opened.volume, &relative);
+    if (result < 0)
+        return result;
+    result = fat32_opendir(object_body(opened.volume, &volume_type), relative, &opened.cursor);
+    if (result < 0) {
+        object_release(opened.volume);
+        return result;
+    }
+    *directory = opened;
+    return 0;
+}
+
+int volume_readdir(VolumeDirectory *directory, XnfDirEntry *entry)
+{
+    return fat32_readdir(object_body(directory->volume, &volume_type), &directory->cursor, entry);
 }
 
 int volume_read(VolumeFile *file, uint8_t *buffer, uint32_t size)

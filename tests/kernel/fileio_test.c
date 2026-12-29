@@ -9,7 +9,7 @@
 extern const uint8_t user_fileio_start[], user_fileio_end[];
 extern volatile uint32_t timer_ticks;
 volatile uint32_t fileio_test_done;
-uint8_t fileio_test_payload[8192];
+uint8_t fileio_test_payload[16384];
 uint32_t fileio_test_payload_size;
 
 static void check_cluster_chains(void)
@@ -28,6 +28,15 @@ static void check_cluster_chains(void)
         volume_read(&file, bytes, 1) != 0)
         kernel_panic("File I/O test", "fragmented read failed");
     object_release(file.volume);
+    uint32_t allocations = kheap_live_allocations();
+    uint32_t physical = pmm_free_pages();
+    uint32_t virtual_pages = vmm_free_page_count();
+    if (start_process_from_path(STRING_VIEW_LITERAL("ram:\\overlap.x")) ||
+        start_process_from_path(STRING_VIEW_LITERAL("ram:\\badraw.x")) ||
+        start_process_from_path(STRING_VIEW_LITERAL("boot:\\readme.txt")) ||
+        kheap_live_allocations() != allocations || pmm_free_pages() != physical ||
+        vmm_free_page_count() != virtual_pages)
+        kernel_panic("File I/O test", "invalid executable accepted or leaked");
     if (volume_unmount(STRING_VIEW_LITERAL("ram")))
         kernel_panic("File I/O test", "fixture unmount failed");
 }

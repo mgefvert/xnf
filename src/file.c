@@ -7,13 +7,19 @@
 
 typedef struct OpenFile {
     const FileOperations *operations;
-    VolumeFile volume_file;
+    union {
+        VolumeFile volume_file;
+        VolumeDirectory directory;
+    };
 } OpenFile;
 
 static void destroy_file(void *body)
 {
     OpenFile *file = body;
-    object_release(file->volume_file.volume);
+    if (file->operations && file->operations->readdir)
+        object_release(file->directory.volume);
+    else
+        object_release(file->volume_file.volume);
 }
 
 static const ObjectType open_file_type = {"Open file", sizeof(OpenFile), destroy_file};
@@ -37,9 +43,16 @@ static int read_volume(Object *object, uint8_t *buffer, uint32_t size)
     return volume_read(&file->volume_file, buffer, size);
 }
 
+static int read_directory(Object *object, XnfDirEntry *entry)
+{
+    OpenFile *file = object_body(object, &open_file_type);
+    return volume_readdir(&file->directory, entry);
+}
+
 static const FileOperations input = {.read = read_terminal};
 static const FileOperations output = {.write = write_terminal};
 static const FileOperations regular = {.read = read_volume};
+static const FileOperations directory_ops = {.readdir = read_directory};
 
 bool file_table_init_console(FileTable *table)
 {
@@ -59,7 +72,7 @@ bool file_table_init_console(FileTable *table)
     return true;
 }
 
-int file_table_open(FileTable *table, StringView path)
+int file_table_open(FileTable *table, StringView path, bool directory)
 {
     uint32_t descriptor = 0;
     while (descriptor < FILE_DESCRIPTOR_COUNT && table->entries[descriptor])
@@ -67,18 +80,16 @@ int file_table_open(FileTable *table, StringView path)
     if (descriptor == FILE_DESCRIPTOR_COUNT)
         return FILE_TABLE_FULL;
 
-    VolumeFile opened;
-    int result = volume_open(path, &opened);
-    if (result < 0)
-        return result;
     Object *object;
-    if (object_create(&open_file_type, &object) != OBJECT_OK) {
-        object_release(opened.volume);
+    if (object_create(&open_file_type, &object) != OBJECT_OK)
         return FILE_NO_MEMORY;
-    }
     OpenFile *file = object_body(object, &open_file_type);
-    file->operations = &regular;
-    file->volume_file = opened;
+    file->operations = directory ? &directory_ops : &regular;
+    int result = directory ? volume_opendir(path, &file->directory) : volume_open(path, &file->volume_file);
+    if (result < 0) {
+        object_release(object);
+        return result;
+    }
     table->entries[descriptor] = object;
     return (int)descriptor;
 }

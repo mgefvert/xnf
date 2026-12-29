@@ -1,4 +1,4 @@
-"""Check interactive hello and quiet idle: python tests/hello_qemu.py --build cmake-build-debug.
+"""Check interactive hello and quiet idle in the test build.
 
 Test builds also commit a terminal line before starting hello through GDB. Snapshots and
 logs stay in the selected build directory.
@@ -6,29 +6,16 @@ logs stay in the selected build directory.
 import re
 import socket
 import sys
-import time
 
 sys.dont_write_bytecode = True
-from qemu_test import advance_until, configure, gdb_run
-
-
-def type_keys(guest, *keys):
-    guest.qmp('cont')
-    for chord in keys:
-        guest.qmp('send-key', keys=[{'type': 'qcode', 'data': key} for key in chord],
-                  **{'hold-time': 35})
-        time.sleep(0.075)
-    guest.qmp('stop')
+from qemu_test import advance_until, configure, gdb_run, type_keys
 
 
 def run_case(environment, ram, input_before=False):
     build, symbols = environment.build, environment.symbols
-    test_build = environment.cache.get('XNF_BUILD_TESTS') == 'ON'
-    port = None
-    if test_build:
-        with socket.socket() as endpoint:
-            endpoint.bind(('127.0.0.1', 0))
-            port = endpoint.getsockname()[1]
+    with socket.socket() as endpoint:
+        endpoint.bind(('127.0.0.1', 0))
+        port = endpoint.getsockname()[1]
     timing = 'before' if input_before else 'after'
     guest = environment.guest(f'hello-{ram}m-input-{timing}', ram, port)
     try:
@@ -38,20 +25,17 @@ def run_case(environment, ram, input_before=False):
         advance_until(guest, lambda: b'Kernel started.' in screen('boot-screen'),
                       'kernel did not initialize')
         assert b'keyboard unavailable' not in screen('boot-screen')
-        if test_build:
-            ownership_counters = ('_free_pages', '_free_virtual_pages', '_heap_pages', '_heap_allocations')
-            free_before = tuple(guest.value(counter) for counter in ownership_counters)
-        if test_build:
-            # Wait for the normal idle entry so no PIC IRQ is left in service
-            # when the disposable guest abandons its original call stack.
-            entry = '_terminal_test_start' if input_before else '_kernel_demo_start'
-            gdb_run(environment, guest, port, 'start', [
-                f'hbreak *{symbols["_interrupts_enable_and_halt"]:#x}',
-                'continue', 'delete breakpoints',
-                f'set $esp = {symbols["__kernel_stack_top"] - 4:#x}',
-                'set {unsigned int}$esp = 0',
-                f'set $eip = {symbols[entry]:#x}',
-            ])
+        ownership_counters = ('_free_pages', '_free_virtual_pages', '_heap_pages', '_heap_allocations')
+        free_before = tuple(guest.value(counter) for counter in ownership_counters)
+        # Wait for idle so the abandoned stack holds no IRQ awaiting its EOI.
+        entry = '_terminal_test_start' if input_before else '_kernel_demo_start'
+        gdb_run(environment, guest, port, 'start', [
+            f'hbreak *{symbols["_interrupts_enable_and_halt"]:#x}',
+            'continue', 'delete breakpoints',
+            f'set $esp = {symbols["__kernel_stack_top"] - 4:#x}',
+            'set {unsigned int}$esp = 0',
+            f'set $eip = {symbols[entry]:#x}',
+        ])
 
         if input_before:
             advance_until(guest, lambda: guest.value('_keyboard_wait_queue') != 0,
@@ -77,9 +61,8 @@ def run_case(environment, ram, input_before=False):
             assert guest.value('_terminal_read_wait_queue') == waiting
             assert guest.value('_current') == symbols['_idle']
             assert screen('still-waiting') == waiting_screen, 'console changed while waiting'
-            if test_build:
-                # The blocked thread owns a Process with three open files.
-                assert guest.value('_heap_allocations') == free_before[-1] + 4
+            # The blocked thread owns a Process with three open files.
+            assert guest.value('_heap_allocations') == free_before[-1] + 4
             type_keys(guest, ('shift', 'a'), ('d',), ('x',))
             advance_until(guest, lambda: b'Name? Adx' in screen('typed'), 'typed text was not echoed')
             assert guest.value('_terminal_read_wait_queue') == waiting
@@ -112,10 +95,9 @@ def run_case(environment, ram, input_before=False):
         assert guest.value('_current') == symbols['_idle']
         assert guest.value('_keyboard_wait_queue') != 0
         assert screen('still-idle') == final, 'console changed after hello exited'
-        if test_build:
-            # The terminal's permanent worker keeps one four-page kernel stack.
-            expected = (free_before[0] - 4, free_before[1] - 4, *free_before[2:])
-            assert tuple(guest.value(counter) for counter in ownership_counters) == expected
+        # The terminal's permanent worker keeps one four-page kernel stack.
+        expected = (free_before[0] - 4, free_before[1] - 4, *free_before[2:])
+        assert tuple(guest.value(counter) for counter in ownership_counters) == expected
         registers = guest.monitor('info registers')
         assert 'CR0=80010011' in registers and 'CR4=00000000' in registers
         assert int(re.search(r'CR3=([0-9a-fA-F]+)', registers)[1], 16) == guest.value('_paging_directory_physical')
@@ -132,10 +114,8 @@ def run_case(environment, ram, input_before=False):
 
 
 if __name__ == '__main__':
-    env = configure(__doc__, require_tests=False)
-    if env.cache.get('XNF_BUILD_TESTS') == 'ON':
-        assert env.gdb.exists(), 'Test-build hello checks require GDB; pass --gdb PATH'
+    env = configure(__doc__)
+    assert env.gdb.exists(), 'Hello checks require GDB; pass --gdb PATH'
     for memory in (128, 512):
         run_case(env, memory)
-        if env.cache.get('XNF_BUILD_TESTS') == 'ON':
-            run_case(env, memory, input_before=True)
+        run_case(env, memory, input_before=True)
