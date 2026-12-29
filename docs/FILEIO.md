@@ -79,6 +79,10 @@ Failed loads release the staging buffer and file reference.
 The shell starts at `boot:\`. Built-in commands are `ls [directory]`,
 `cat file`, `cd [directory]`, and `exit`. The shell accepts forward or
 backslashes and resolves `.` and `..` within the boot drive.
+A `.x` command resolves relative to the current directory or takes an
+absolute path. The shell waits for that child before printing its next
+prompt. The child gets standard terminal descriptors. The command takes
+the executable path alone.
 
 `python tests/fileio_qemu.py --build cmake-build-tests` checks the embedded
 file from ring 3 at 128 and 512 MiB. The suite also mounts a separate RAM

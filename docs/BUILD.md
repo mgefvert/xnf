@@ -129,6 +129,20 @@ stdio routines, loads `boot:\newlib.x` through the regular executable loader,
 and verifies heap growth, shrinking, reuse, allocation failure, `fopen`,
 `fread`, `fseek`, `fclose`, EOF, `ENOENT`, and cleanup at 128 and 512 MiB.
 
+Set `XNF_NEWLIB_ARCHIVE` in the normal build to add `boot:\saytime.x`
+to the image launched by the `run` target. Use the same archive as above.
+
+```text
+cmake -S . -B cmake-build-debug -DXNF_NEWLIB_ARCHIVE=/absolute/path/to/newlib-4.5.0.20241231.tar.gz
+cmake --build cmake-build-debug
+python tests/saytime_qemu.py --build cmake-build-debug
+```
+
+At the `boot:\>` prompt, type `saytime.x`. The program uses Newlib
+`time()` and `gmtime_r()` and prints a UTC date. The fixed-clock QEMU
+test checks a leap day after 2038, verifies exit comes before the next
+prompt, and checks resource cleanup across repeated launches.
+
 ## Running
 
 The `run` target launches QEMU against the freshly built image:

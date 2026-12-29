@@ -48,6 +48,8 @@ typedef struct Thread {
     uint32_t wake_tick;
     struct Thread *wait_next;
     Process *process;
+    ProcessCompletion *completion;
+    uint8_t exit_status;
     ThreadState state;
 } Thread;
 
@@ -97,8 +99,17 @@ static void idle_thread(void)
         if (user_thread)
             log_process_event(exited, "exited");
         flags = irq_save();
+        /* Publish only after logging and reclaiming the child. The waiting
+           parent's kernel stack remains live until this pointer is detached. */
+        ProcessCompletion *completion = exited->completion;
+        uint8_t status = exited->exit_status;
         *exited = (Thread){0};
         exited = NULL;
+        if (completion) {
+            completion->status = status;
+            completion->done = true;
+            wait_queue_wake_one(&completion->waiters);
+        }
         scheduler_yield();
         irq_restore(flags);
     }
@@ -215,18 +226,33 @@ bool start_process(const ProcessImage *image)
         return false;
     ProcessSegment segment = process_text_segment(image);
     ProcessLoadImage load = {image->entry, &segment, 1};
-    return process_start_image(&load);
+    return process_start_image(&load, NULL);
 }
 
-bool process_start_image(const ProcessLoadImage *image)
+bool process_start_image(const ProcessLoadImage *image, ProcessCompletion *completion)
 {
     preempt_disable();
     Thread *thread = find_free_thread();
     bool created = image && thread && create_user_thread(thread, image);
-    if (created)
+    if (created) {
+        thread->completion = completion;
         log_process_event(thread, "started");
+    }
     preempt_enable();
     return created;
+}
+
+static bool child_finished(void *context)
+{
+    const ProcessCompletion *completion = context;
+    return completion->done;
+}
+
+int process_wait_completion(ProcessCompletion *completion)
+{
+    if (!wait_queue_wait(&completion->waiters, child_finished, completion))
+        kernel_panic("Scheduler", "invalid foreground wait");
+    return completion->status;
 }
 
 ProcessAddressSpace *process_current_address_space(void)
@@ -375,10 +401,11 @@ static void __attribute__((noreturn)) exit_current(void)
     kernel_panic("Scheduler", "exited thread resumed");
 }
 
-void process_exit_current(void)
+void process_exit_current(uint8_t status)
 {
     if (!process_current_address_space())
         kernel_panic("Scheduler", "process exit without a user context");
+    current->exit_status = status;
     exit_current();
 }
 

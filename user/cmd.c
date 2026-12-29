@@ -188,20 +188,34 @@ int user_main(void)
         }
         bool list = equal(command, "ls"), change = equal(command, "cd");
         bool show = equal(command, "cat");
-        if (!list && !change && !show) {
-            print(2, "Commands: ls [directory], cat file, cd [directory], exit\n");
-            continue;
+        bool external = !list && !change && !show;
+        if (external) {
+            uint32_t size = length(command);
+            if (size < 3 || !equal(command + size - 2, ".x")) {
+                print(2, "Commands: ls, cat, cd, exit, or a .x path\n");
+                continue;
+            }
+            if (*argument) {
+                print(2, "Program arguments are unavailable\n");
+                continue;
+            }
         }
         if (show && !*argument) {
             print(2, "Usage: cat file\n");
             continue;
         }
         char path[XNF_PATH_MAX + 1];
-        if (!resolve_path(argument, path)) {
+        if (!resolve_path(external ? command : argument, path)) {
             print(2, "Invalid boot: path\n");
             continue;
         }
-        if (show)
+        if (external) {
+            int status = syscall(SYS_RUN, (uint32_t)path, length(path), 0);
+            if (status < 0)
+                print(2, "Cannot start program\n");
+            else if (status)
+                print(2, "Program exited with an error\n");
+        } else if (show)
             cat(path);
         else
             directory_command(path, change);

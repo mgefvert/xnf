@@ -10,12 +10,14 @@ RELEASE = 'newlib-4.5.0.20241231'
 SHA256 = '33f12605e0054965996c25c1382b3e463b0af91799001f5bb8c0630f2ec8c852'
 SOURCES = {
     'errno': ('errno',),
-    'reent': ('closer', 'fstatr', 'impure', 'isattyr', 'lseekr', 'openr', 'readr', 'sbrkr', 'writer'),
+    'reent': ('closer', 'fstatr', 'gettimeofdayr', 'impure', 'isattyr', 'lseekr', 'openr', 'readr',
+              'sbrkr', 'writer'),
     'stdio': ('fclose', 'feof', 'ferror', 'fflush', 'findfp', 'flags', 'fopen', 'fread',
               'fseek', 'fseeko', 'fwalk', 'makebuf', 'refill', 'stdio'),
     'stdlib': ('itoa', 'malloc', 'mlock', 'utoa'),
     'string': ('memchr', 'memcmp', 'memcpy', 'memmove', 'memset', 'strlen'),
     'syscalls': ('syssbrk', 'syswrite'),
+    'time': ('gmtime_r', 'time'),
 }
 NANO_ALLOCATOR = ('MALLOC', 'FREE', 'REALLOC', 'CALLOC')
 

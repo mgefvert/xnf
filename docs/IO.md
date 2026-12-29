@@ -4,6 +4,16 @@
 [src/keyboard.c](../src/keyboard.c) provides PS/2 keyboard input.
 [src/terminal.c](../src/terminal.c) connects them to user console descriptors.
 
+## Real-time clock
+
+[src/rtc.c](../src/rtc.c) reads the CMOS clock through ports `0x70` and
+`0x71`. It takes two matching samples outside the RTC update window,
+decodes binary or BCD fields and 12- or 24-hour time, and validates the
+Gregorian date. When the century byte is unavailable, two-digit years
+are interpreted in 1970–2069. XNF treats the RTC calendar as UTC and
+returns whole epoch seconds to Newlib through `SYS_TIME`. The PIT remains
+the scheduler's tick source.
+
 ## Text memory and color
 
 The console assumes an 80-column, 25-row VGA color text screen at physical

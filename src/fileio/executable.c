@@ -1,4 +1,5 @@
 /* Load fixed-base PE32 images built for the XNF syscall ABI. */
+#include <stddef.h>
 #include "process_internal.h"
 #include "kheap.h"
 #include "paging_internal.h"
@@ -30,13 +31,13 @@ static uint32_t dword(const uint8_t *bytes)
     return word(bytes) | word(bytes + 2) << 16;
 }
 
-static bool load_pe(const uint8_t *bytes, uint32_t size)
+static int load_pe(const uint8_t *bytes, uint32_t size, ProcessCompletion *completion)
 {
     if (size < 64 || word(bytes) != 0x5a4d)
-        return false;
+        return -XNF_ENOEXEC;
     uint32_t pe = dword(bytes + 0x3c);
     if (pe < 64 || pe > size || size - pe < PE_COFF_BYTES)
-        return false;
+        return -XNF_ENOEXEC;
     const uint8_t *header = bytes + pe;
     uint32_t count = word(header + 6), optional_size = word(header + 20);
     uint32_t characteristics = word(header + 22);
@@ -45,7 +46,7 @@ static bool load_pe(const uint8_t *bytes, uint32_t size)
         !(characteristics & PE_EXECUTABLE) || (characteristics & PE_DLL) ||
         !count || count > PE_MAX_SECTIONS || optional_size < PE_OPTIONAL_BYTES ||
         optional_size > after_coff || count > (after_coff - optional_size) / PE_SECTION_BYTES)
-        return false;
+        return -XNF_ENOEXEC;
 
     const uint8_t *optional = header + PE_COFF_BYTES;
     uint32_t entry = dword(optional + 16), base = dword(optional + 28);
@@ -56,13 +57,13 @@ static bool load_pe(const uint8_t *bytes, uint32_t size)
         entry >= image_size || headers > size ||
         headers < pe + PE_COFF_BYTES + optional_size + count * PE_SECTION_BYTES ||
         directories > (optional_size - PE_OPTIONAL_BYTES) / 8)
-        return false;
+        return -XNF_ENOEXEC;
 
     /* Imports, relocations, TLS and other PE directories have no XNF ABI. */
     for (uint32_t i = 0; i < directories; ++i) {
         const uint8_t *directory = optional + PE_OPTIONAL_BYTES + 8 * i;
         if (dword(directory) || dword(directory + 4))
-            return false;
+            return -XNF_ENOEXEC;
     }
 
     ProcessSegment segments[PE_MAX_SECTIONS];
@@ -76,7 +77,7 @@ static bool load_pe(const uint8_t *bytes, uint32_t size)
             (raw && (offset < headers || offset > size || raw > size - offset)) ||
             !(flags & PE_SECTION_READ) ||
             ((flags & PE_SECTION_EXECUTE) && (flags & PE_SECTION_WRITE)))
-            return false;
+            return -XNF_ENOEXEC;
         /* Raw data may include file-alignment padding beyond VirtualSize. */
         uint32_t copy = raw < memory ? raw : memory;
         segments[i] = (ProcessSegment){base + rva, copy ? bytes + offset : 0,
@@ -85,18 +86,40 @@ static bool load_pe(const uint8_t *bytes, uint32_t size)
             executable_entry = true;
     }
     ProcessLoadImage image = {base + entry, segments, count};
-    return executable_entry && process_start_image(&image);
+    if (!executable_entry)
+        return -XNF_ENOEXEC;
+    return process_start_image(&image, completion) ? 0 : -XNF_ENOMEM;
+}
+
+static int start_path(StringView path, ProcessCompletion *completion)
+{
+    VolumeFile file;
+    int result = volume_open(path, &file);
+    if (result < 0)
+        return result;
+    result = -XNF_ENOEXEC;
+    if (file.size && file.size <= PE_FILE_MAX) {
+        uint8_t *bytes = kmalloc(file.size);
+        if (bytes) {
+            result = volume_read(&file, bytes, file.size) == (int)file.size
+                     ? load_pe(bytes, file.size, completion) : -XNF_EIO;
+            kfree(bytes);
+        } else {
+            result = -XNF_ENOMEM;
+        }
+    }
+    object_release(file.volume);
+    return result;
 }
 
 bool start_process_from_path(StringView path)
 {
-    VolumeFile file;
-    if (volume_open(path, &file))
-        return false;
-    uint8_t *bytes = file.size && file.size <= PE_FILE_MAX ? kmalloc(file.size) : 0;
-    bool started = bytes && volume_read(&file, bytes, file.size) == (int)file.size &&
-                   load_pe(bytes, file.size);
-    kfree(bytes);
-    object_release(file.volume);
-    return started;
+    return start_path(path, NULL) == 0;
+}
+
+int process_run_from_path(StringView path)
+{
+    ProcessCompletion completion = {0};
+    int result = start_path(path, &completion);
+    return result < 0 ? result : process_wait_completion(&completion);
 }

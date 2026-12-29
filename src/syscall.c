@@ -1,9 +1,10 @@
 /*
- * Dispatch ring-3 file operations and exit through the saved frame.
+ * Dispatch ring-3 file, process, and clock operations through the saved frame.
  * Validate the complete user range before transferring any bytes.
  */
 #include "interrupt_frame.h"
 #include "process.h"
+#include "rtc.h"
 
 enum {
     SYS_BAD_ADDRESS = -XNF_EFAULT,
@@ -49,8 +50,8 @@ static int descriptor_io(FileTable *files, const ProcessAddressSpace *space,
     return result;
 }
 
-static int open_path(FileTable *files, const ProcessAddressSpace *space, uint32_t address, uint32_t length,
-                     bool directory)
+static int use_path(FileTable *files, const ProcessAddressSpace *space, uint32_t address, uint32_t length,
+                    uint32_t call)
 {
     char path[FILE_PATH_MAX];
     if (!length || length > sizeof(path))
@@ -58,11 +59,26 @@ static int open_path(FileTable *files, const ProcessAddressSpace *space, uint32_
     if (!address_space_user_access(space, address, length, false))
         return SYS_BAD_ADDRESS;
     kmemcpy_checked(path, sizeof(path), (const char *)address, length);
-    /* Directory scans can span many sectors. This process alone owns its table. */
+    /* File lookup scans sectors, and a foreground launch waits on its child. */
     __asm__ volatile ("sti" : : : "memory");
-    int result = file_table_open(files, string_view(path, length), directory);
+    StringView name = string_view(path, length);
+    int result = call == SYS_RUN ? process_run_from_path(name) : file_table_open(files, name, call == SYS_OPENDIR);
     __asm__ volatile ("cli" : : : "memory");
     return result;
+}
+
+static int read_time(const ProcessAddressSpace *space, uint32_t address)
+{
+    uint64_t seconds;
+    if (!address_space_user_access(space, address, sizeof(seconds), true))
+        return SYS_BAD_ADDRESS;
+    __asm__ volatile ("sti" : : : "memory");
+    bool valid = rtc_utc_seconds(&seconds);
+    __asm__ volatile ("cli" : : : "memory");
+    if (!valid)
+        return -XNF_EIO;
+    kmemcpy_checked((void *)address, sizeof(seconds), &seconds, sizeof(seconds));
+    return 0;
 }
 
 static int read_dir(FileTable *files, const ProcessAddressSpace *space, uint32_t descriptor, uint32_t address)
@@ -129,8 +145,11 @@ void syscall_handler(InterruptFrame *frame)
         return;
     case SYS_OPEN:
     case SYS_OPENDIR:
-        registers->eax = open_path(files, space, registers->ebx, registers->ecx,
-                                   registers->eax == SYS_OPENDIR);
+    case SYS_RUN:
+        registers->eax = use_path(files, space, registers->ebx, registers->ecx, registers->eax);
+        return;
+    case SYS_TIME:
+        registers->eax = read_time(space, registers->ebx);
         return;
     case SYS_READDIR:
         registers->eax = read_dir(files, space, registers->ebx, registers->ecx);
@@ -151,8 +170,7 @@ void syscall_handler(InterruptFrame *frame)
         return;
     }
     case SYS_EXIT:
-        /* EBX holds the exit status. There is currently no waiting parent. */
-        process_exit_current();
+        process_exit_current((uint8_t)registers->ebx);
     default:
         registers->eax = SYS_UNKNOWN_CALL;
     }

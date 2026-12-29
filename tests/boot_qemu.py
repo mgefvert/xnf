@@ -108,13 +108,14 @@ def run_case(name, ram=128, cpu=None, fixture=None, reject=False, legacy=False,
         while True:
             time.sleep(0.2)
             guest.qmp('stop')
-            raw = guest.read(0xb8000, 4000, 'vga')[::2].decode('ascii')
+            # Early VGA memory can contain arbitrary bytes until BIOS sets text mode.
+            raw = guest.read(0xb8000, 4000, 'vga')[::2].decode('ascii', errors='replace')
             screen = '\n'.join(raw[i:i + 80].rstrip() for i in range(0, 2000, 80))
             if expected in screen:
                 break
             assert time.monotonic() < deadline, screen
             guest.qmp('cont')
-        (build / f'{name}-screen.txt').write_text(screen)
+        (build / f'{name}-screen.txt').write_text(screen, encoding='utf-8')
         registers = guest.monitor('info registers')
         (build / f'{name}-registers.txt').write_text(registers)
         if reject or cpu:

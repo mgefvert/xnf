@@ -80,8 +80,8 @@ The syscall stub saves the same register and CPU frames as IRQ0. The number
 arrives in EAX, with arguments in EBX, ECX, and EDX. The dispatcher keeps IF clear
 for its bounded console write and returns through IRETD with EAX replaced.
 Call 1 is [descriptor write](IO.md#standard-descriptors). Call 2 terminates the
-current process and never returns. EBX carries an exit status reserved
-for a future waiting parent. Call 3 reads from a descriptor. It enables IRQs
+current process and never returns. EBX's low byte is the exit status.
+A user fault reports 128 plus the exception vector. Call 3 reads from a descriptor. It enables IRQs
 during the read and masks them again before copying bytes and returning.
 The syscall frame stays on the blocked process's supervisor stack while a
 terminal read waits. Calls 4 and 5 [open and close files](FILEIO.md#descriptor-abi).
@@ -91,6 +91,10 @@ the output buffer and masks them again before copying the result.
 Call 8 adjusts the [process heap break](MEMORY.md#private-user-address-spaces).
 EBX holds the signed byte increment and EAX returns the old break or `-12`.
 Calls 9 and 10 [query descriptor state and seek](FILEIO.md#descriptor-abi).
+Call 11 runs a foreground executable. EBX and ECX pass an absolute path
+as for `open`. EAX returns its exit status after cleanup or a negative
+launch error. Call 12 takes a writable 8-byte buffer in EBX and writes
+unsigned UTC seconds since 1970. An unavailable RTC returns `-5`.
 An unknown call returns `-38` in EAX.
 
 ## Timer and idle loop

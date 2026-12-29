@@ -68,7 +68,7 @@ void exception_handler(const ExceptionFrame *frame)
     }
 
     if (user_fault)
-        process_exit_current();
+        process_exit_current((uint8_t)(128u + frame->vector));
 
     for (;;) {
         __asm__ volatile ("cli; hlt");

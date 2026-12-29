@@ -55,8 +55,8 @@ class TestEnvironment:
     def __init__(self, build, cache, gdb, symbols):
         self.build, self.cache, self.gdb, self.symbols = build, cache, gdb, symbols
 
-    def guest(self, name, ram, port=None, cpu=None, *, disk_image=None):
-        return Guest(self, name, ram, port, cpu, disk_image=disk_image)
+    def guest(self, name, ram, port=None, cpu=None, *, disk_image=None, rtc=None):
+        return Guest(self, name, ram, port, cpu, disk_image=disk_image, rtc=rtc)
 
 
 def configure(description, require_tests=True):
@@ -88,7 +88,7 @@ def configure(description, require_tests=True):
 
 
 class Guest:
-    def __init__(self, environment, name, ram, port=None, cpu=None, *, disk_image=None):
+    def __init__(self, environment, name, ram, port=None, cpu=None, *, disk_image=None, rtc=None):
         self.environment = environment
         build, cache = environment.build, environment.cache
         self.name = name
@@ -105,6 +105,8 @@ class Guest:
             command += ['-cpu', cpu]
         if port:
             command += ['-gdb', f'tcp:127.0.0.1:{port}']
+        if rtc:
+            command += ['-rtc', rtc]
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE, text=True, creationflags=HIDDEN)
         self.messages = queue.Queue()

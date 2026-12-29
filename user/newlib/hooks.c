@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 #include "xnf_abi.h"
 
@@ -125,6 +126,19 @@ int _isatty(int fd)
 void *_sbrk(ptrdiff_t increment)
 {
     return (void *)(uint32_t)hook_result(syscall(SYS_SBRK, (uint32_t)increment, 0, 0));
+}
+
+int _gettimeofday(struct timeval *value, void *timezone)
+{
+    (void)timezone;
+    _Static_assert(sizeof(time_t) == sizeof(uint64_t), "XNF uses 64-bit UTC seconds");
+    uint64_t seconds;
+    int result = hook_result(syscall(SYS_TIME, (uint32_t)&seconds, 0, 0));
+    if (result == 0 && value) {
+        value->tv_sec = (time_t)seconds;
+        value->tv_usec = 0;
+    }
+    return result;
 }
 
 void _exit(int status)

@@ -7,7 +7,7 @@ cmake_minimum_required(VERSION 3.20)
 project(xnf LANGUAGES C)
 
 option(XNF_BUILD_TESTS "Include disposable kernel/QEMU test entry points" OFF)
-set(XNF_NEWLIB_ARCHIVE "" CACHE FILEPATH "Official Newlib source archive for the optional PE32 probe")
+set(XNF_NEWLIB_ARCHIVE "" CACHE FILEPATH "Official Newlib source archive for the optional PE32 programs")
 
 find_program(NASM_EXECUTABLE nasm REQUIRED)
 find_program(QEMU_EXECUTABLE qemu-system-i386 REQUIRED)
@@ -55,7 +55,8 @@ set(USER_CMD "${CMAKE_BINARY_DIR}/cmd.x")
 set(BOOT_VOLUME_PROGRAMS "${USER_CMD}")
 if(XNF_NEWLIB_ARCHIVE)
     set(USER_NEWLIB_PROBE "${CMAKE_BINARY_DIR}/newlib.x")
-    list(APPEND BOOT_VOLUME_PROGRAMS "${USER_NEWLIB_PROBE}")
+    set(USER_SAYTIME "${CMAKE_BINARY_DIR}/saytime.x")
+    list(APPEND BOOT_VOLUME_PROGRAMS "${USER_NEWLIB_PROBE}" "${USER_SAYTIME}")
 endif()
 
 set(BOOT_VOLUME_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/disks/boot")

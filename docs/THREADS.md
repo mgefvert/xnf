@@ -57,6 +57,13 @@ Object Manager destructor releases the descriptor table and address space.
 Idle frees the thread's kernel stack and clears its slot. Joining, canceling
 other threads, and kernel stack guard pages remain future work.
 
+A foreground launch through `SYS_RUN` attaches a completion record on the
+parent's supervisor stack before making the child runnable. The parent
+checks completion and sleeps through the scheduler wait queue. Idle
+publishes the child's status and wakes the parent after releasing the
+child's resources and logging its exit. A child that finishes before the
+parent starts waiting leaves a completed record for the parent to read.
+
 The console prints `[process N] started` when setup succeeds and
 `[process N] exited` after cleanup, including after a user fault. The number
 is the scheduler slot and can be reused.
