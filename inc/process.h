@@ -16,8 +16,8 @@ bool start_process(const ProcessImage *image);
 /* Borrow the running process's address space for a kernel operation. */
 const ProcessAddressSpace *process_current_address_space(void);
 
-/* Acquire a descriptor reference from the running process. */
-Object *process_acquire_file(uint32_t descriptor);
+/* Borrow the running process's descriptor table. Only its thread uses it. */
+FileTable *process_current_files(void);
 
 /* Leave the current user process permanently. Idle reclaims its resources. */
 void process_exit_current(void) __attribute__((noreturn));

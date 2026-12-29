@@ -6,7 +6,7 @@ for the loader and linker assumptions that the build must preserve.
 
 ## Tools and configurations
 
-CMake uses NASM, CLion's MinGW GCC/binutils, and QEMU `qemu-system-i386`.
+CMake uses NASM, CLion's MinGW GCC/binutils, Python 3, and QEMU `qemu-system-i386`.
 NASM emits a 32-bit COFF object for the kernel entry and a flat binary for the
 boot sector. MinGW GCC defaults to a 64-bit target, so the actual C commands
 explicitly request `-m32 -march=i686`. There are no linked C runtime objects
@@ -40,7 +40,7 @@ the real objects. Both use the same flags. Among those flags:
 The real link passes the kernel assembly object, the built-in program object,
 and selected kernel C objects. Test images also link the ring-3 probes from
 `tests/kernel/user_preempt.asm` and `tests/kernel/user_syscalls.asm`.
-Adding a file under `src/` or `inc/` regenerates CMake's source/header lists.
+Adding a file under `src/`, `src/fileio/`, or `inc/` regenerates CMake's source/header lists.
 Optional C tests live under `tests/kernel/` and are included only when
 `XNF_BUILD_TESTS=ON`. Those test sources use `-Os` to leave room in the
 conventional-memory footprint. Kernel sources retain the normal flags. The CLion
@@ -73,6 +73,14 @@ allocator headers.
 
 Generated objects, temporary padding files, binaries, includes, and disk images
 belong in the build directory. The source tree holds source and build scripts.
+
+### Embedded boot volume
+
+The build runs `cmake/build_boot_volume.py` on [disks/boot](../disks/boot)
+to generate `boot_volume.bin` in the build directory. NASM embeds its sparse
+sectors in the kernel's read-only data. Editing, adding, or removing files
+rebuilds the payload. See [file I/O](FILEIO.md) for the disk format and how
+the kernel mounts it.
 
 ### Built-in user program
 
@@ -127,6 +135,7 @@ python tests/boot_qemu.py --build cmake-build-debug
 python tests/boot_qemu.py --build cmake-build-tests
 python tests/hello_qemu.py --build cmake-build-debug
 python tests/hello_qemu.py --build cmake-build-tests
+python tests/fileio_qemu.py --build cmake-build-tests
 python tests/pmm_qemu.py --build cmake-build-tests
 python tests/vmm_qemu.py --build cmake-build-tests
 python tests/kheap_qemu.py --build cmake-build-tests

@@ -1,27 +1,54 @@
 /*
- * Standard console opens share the boot-lifetime terminal.
- * Each descriptor owns a typed open-file object with its permitted operations.
+ * Descriptor tables own typed open files. Each regular open pins its volume
+ * and tracks its own position; console opens share the terminal.
  */
 #include "file.h"
 #include "terminal.h"
 
 typedef struct OpenFile {
     const FileOperations *operations;
+    VolumeFile volume_file;
 } OpenFile;
 
-static const ObjectType open_file_type = {"Open file", sizeof(OpenFile), 0};
+static void destroy_file(void *body)
+{
+    OpenFile *file = body;
+    object_release(file->volume_file.volume);
+}
 
-static const FileOperations input = {.read = terminal_read};
-static const FileOperations output = {.write = terminal_write};
+static const ObjectType open_file_type = {"Open file", sizeof(OpenFile), destroy_file};
+
+static int read_terminal(Object *file, uint8_t *buffer, uint32_t size)
+{
+    (void)file;
+    uint32_t count = terminal_read(buffer, size);
+    return count ? (int)count : FILE_NO_DEVICE;
+}
+
+static int write_terminal(Object *file, const uint8_t *buffer, uint32_t size)
+{
+    (void)file;
+    return (int)terminal_write(buffer, size);
+}
+
+static int read_volume(Object *object, uint8_t *buffer, uint32_t size)
+{
+    OpenFile *file = object_body(object, &open_file_type);
+    return volume_read(&file->volume_file, buffer, size);
+}
+
+static const FileOperations input = {.read = read_terminal};
+static const FileOperations output = {.write = write_terminal};
+static const FileOperations regular = {.read = read_volume};
 
 bool file_table_init_console(FileTable *table)
 {
-    static const FileOperations *const defaults[FILE_DESCRIPTOR_COUNT] = {
+    static const FileOperations *const defaults[FILE_STANDARD_COUNT] = {
         [FILE_STDIN] = &input,
         [FILE_STDOUT] = &output,
         [FILE_STDERR] = &output
     };
-    for (uint32_t i = 0; i < FILE_DESCRIPTOR_COUNT; ++i) {
+    for (uint32_t i = 0; i < FILE_STANDARD_COUNT; ++i) {
         if (object_create(&open_file_type, &table->entries[i]) != OBJECT_OK) {
             file_table_release(table);
             return false;
@@ -30,6 +57,40 @@ bool file_table_init_console(FileTable *table)
         file->operations = defaults[i];
     }
     return true;
+}
+
+int file_table_open(FileTable *table, StringView path)
+{
+    uint32_t descriptor = 0;
+    while (descriptor < FILE_DESCRIPTOR_COUNT && table->entries[descriptor])
+        ++descriptor;
+    if (descriptor == FILE_DESCRIPTOR_COUNT)
+        return FILE_TABLE_FULL;
+
+    VolumeFile opened;
+    int result = volume_open(path, &opened);
+    if (result < 0)
+        return result;
+    Object *object;
+    if (object_create(&open_file_type, &object) != OBJECT_OK) {
+        object_release(opened.volume);
+        return FILE_NO_MEMORY;
+    }
+    OpenFile *file = object_body(object, &open_file_type);
+    file->operations = &regular;
+    file->volume_file = opened;
+    table->entries[descriptor] = object;
+    return (int)descriptor;
+}
+
+int file_table_close(FileTable *table, uint32_t descriptor)
+{
+    if (descriptor >= FILE_DESCRIPTOR_COUNT || !table->entries[descriptor])
+        return FILE_BAD_DESCRIPTOR;
+    Object *file = table->entries[descriptor];
+    table->entries[descriptor] = 0;
+    object_release(file);
+    return 0;
 }
 
 void file_table_release(FileTable *table)

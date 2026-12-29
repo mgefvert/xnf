@@ -178,7 +178,7 @@ void scheduler_test_failure(void)
     if (kheap_live_allocations() != 0 || kheap_allocated_pages() != 0 ||
         pmm_free_pages() != 9u || !start_process(&builtin_hello_image) ||
         pmm_free_pages() != 0 || vmm_free_page_count() != virtual_before - 17u ||
-        kheap_live_allocations() != 1u + FILE_DESCRIPTOR_COUNT)
+        kheap_live_allocations() != 1u + FILE_STANDARD_COUNT)
         scheduler_test_error = 27;
     scheduler_test_stage = 3;
     for (;;) __asm__ volatile ("cli; hlt");
@@ -340,7 +340,7 @@ void scheduler_test_syscalls(void)
        object and descriptors, and both must return to the empty baseline. */
     uint32_t flags = irq_save();
     if (!start_process(&write_exit) || !start_process(&write_exit) ||
-        kheap_live_allocations() != 2u * (1u + FILE_DESCRIPTOR_COUNT))
+        kheap_live_allocations() != 2u * (1u + FILE_STANDARD_COUNT))
         scheduler_test_error = 86;
     irq_restore(flags);
     if (!process_cleanup_done(physical, virtual_pages))

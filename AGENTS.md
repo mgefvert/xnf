@@ -5,6 +5,10 @@ XNF is a tiny educational i686 kernel in NASM and freestanding C. Start with
 This file describes how to work on the repository; subsystem contracts live
 in the technical guides.
 
+For State of the Kernel reviews, consult and reference
+[Things to do](docs/OVERVIEW.md#things-to-do). Check each item against the
+current code and mention the remaining work in the review.
+
 ## Documentation map
 
 | Guide | Read when changing |

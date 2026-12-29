@@ -10,6 +10,7 @@ option(XNF_BUILD_TESTS "Include disposable kernel/QEMU test entry points" OFF)
 
 find_program(NASM_EXECUTABLE nasm REQUIRED)
 find_program(QEMU_EXECUTABLE qemu-system-i386 REQUIRED)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 # The available CLion MinGW GCC targets x86_64 by default; -m32 emits
 # 32-bit i386 objects. Linking uses the matching MinGW GNU tools.
@@ -47,6 +48,27 @@ set(USER_HELLO_OBJECT "${CMAKE_BINARY_DIR}/user_hello.obj")
 set(USER_HELLO_LINKED "${CMAKE_BINARY_DIR}/user_hello_linked.exe")
 set(USER_HELLO_BIN "${CMAKE_BINARY_DIR}/user_hello.bin")
 set(BUILTIN_PROGRAM_OBJECT "${CMAKE_BINARY_DIR}/builtin_program.obj")
+set(BOOT_VOLUME_BIN "${CMAKE_BINARY_DIR}/boot_volume.bin")
+set(BOOT_VOLUME_OBJECT "${CMAKE_BINARY_DIR}/boot_volume.obj")
+
+set(BOOT_VOLUME_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/disks/boot")
+file(GLOB_RECURSE BOOT_VOLUME_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES true "${BOOT_VOLUME_SOURCE}/*")
+add_custom_command(
+    OUTPUT "${BOOT_VOLUME_BIN}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_boot_volume.py"
+        "${BOOT_VOLUME_SOURCE}" "${BOOT_VOLUME_BIN}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_boot_volume.py"
+        "${BOOT_VOLUME_SOURCE}" ${BOOT_VOLUME_FILES}
+    VERBATIM
+)
+add_custom_command(
+    OUTPUT "${BOOT_VOLUME_OBJECT}"
+    COMMAND "${NASM_EXECUTABLE}" -f win32 -o "${BOOT_VOLUME_OBJECT}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/asm/boot_volume.asm"
+    DEPENDS "${BOOT_VOLUME_BIN}" "${CMAKE_CURRENT_SOURCE_DIR}/asm/boot_volume.asm"
+    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+    VERBATIM
+)
 
 add_custom_command(
     OUTPUT "${USER_HELLO_BIN}"
@@ -92,12 +114,13 @@ add_custom_command(
 # to or removed from src. Track the headers too so changes rebuild the C objects.
 file(GLOB KERNEL_C_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/fileio/*.c"
 )
 if(XNF_BUILD_TESTS)
     file(GLOB KERNEL_TEST_SOURCES CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/kernel/*.c")
     list(APPEND KERNEL_C_SOURCES ${KERNEL_TEST_SOURCES})
-    foreach(USER_TEST_PROGRAM IN ITEMS user_preempt user_syscalls)
+    foreach(USER_TEST_PROGRAM IN ITEMS user_preempt user_syscalls user_fileio)
         set(USER_TEST_ASM "${CMAKE_CURRENT_SOURCE_DIR}/tests/kernel/${USER_TEST_PROGRAM}.asm")
         set(USER_TEST_OBJECT "${CMAKE_BINARY_DIR}/${USER_TEST_PROGRAM}.obj")
         add_custom_command(
@@ -173,7 +196,7 @@ add_custom_command(
         "-T${CMAKE_CURRENT_SOURCE_DIR}/kernel.ld"
         -o "${KERNEL_LINKED_EXE}"
         "${KERNEL_ASM_OBJECT}"
-        "${BUILTIN_PROGRAM_OBJECT}"
+        "${BUILTIN_PROGRAM_OBJECT}" "${BOOT_VOLUME_OBJECT}"
         ${USER_TEST_OBJECTS}
         ${KERNEL_C_OBJECTS}
     COMMAND "${KERNEL_OBJCOPY}"
@@ -183,7 +206,7 @@ add_custom_command(
         "${KERNEL_BIN}"
     DEPENDS
         "${KERNEL_ASM_OBJECT}"
-        "${BUILTIN_PROGRAM_OBJECT}"
+        "${BUILTIN_PROGRAM_OBJECT}" "${BOOT_VOLUME_OBJECT}"
         ${USER_TEST_OBJECTS}
         ${KERNEL_C_OBJECTS}
         "${CMAKE_CURRENT_SOURCE_DIR}/kernel.ld"

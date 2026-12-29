@@ -1,5 +1,5 @@
 /*
- * Dispatch ring-3 descriptor I/O and exit through the saved frame.
+ * Dispatch ring-3 file operations and exit through the saved frame.
  * Validate the complete user range before transferring any bytes.
  */
 #include "interrupt_frame.h"
@@ -9,53 +9,64 @@ enum {
     SYS_WRITE = 1,
     SYS_EXIT = 2,
     SYS_READ = 3,
-    SYS_BAD_DESCRIPTOR = -9,
+    SYS_OPEN = 4,
+    SYS_CLOSE = 5,
     SYS_BAD_ADDRESS = -14,
-    SYS_INVALID_ARGUMENT = -22,
-    SYS_NO_DEVICE = -19,
     SYS_UNKNOWN_CALL = -38,
     IO_MAX = 256
 };
 
-static uint32_t transfer(const ProcessAddressSpace *space, const SavedRegisters *registers,
-                         const FileOperations *operations, bool read)
+static int transfer(const ProcessAddressSpace *space, const SavedRegisters *registers,
+                    Object *file, const FileOperations *operations, bool read)
 {
     uint32_t address = registers->ecx;
     uint32_t size = registers->edx;
     if (size > IO_MAX)
-        return SYS_INVALID_ARGUMENT;
+        return FILE_INVALID;
     if (!size)
         return 0;
     if (!address_space_user_access(space, address, size, read))
         return SYS_BAD_ADDRESS;
     if (!read)
-        return operations->write((const uint8_t *)address, size);
+        return operations->write(file, (const uint8_t *)address, size);
 
     /* The syscall frame, temporary buffer, and owned file reference stay
        live on this process's supervisor stack while it waits for input. */
     uint8_t buffer[IO_MAX];
     __asm__ volatile ("sti" : : : "memory");
-    uint32_t count = operations->read(buffer, size);
+    int count = operations->read(file, buffer, size);
     __asm__ volatile ("cli" : : : "memory");
-    if (!count)
-        return SYS_NO_DEVICE;
-    uint8_t *bytes = (uint8_t *)address;
-    for (uint32_t i = 0; i < count; ++i)
-        bytes[i] = buffer[i];
+    if (count > 0)
+        kmemcpy_checked((uint8_t *)address, size, buffer, (uint32_t)count);
     return count;
 }
 
-static uint32_t descriptor_io(const ProcessAddressSpace *space, const SavedRegisters *registers,
-                              bool read)
+static int descriptor_io(FileTable *files, const ProcessAddressSpace *space,
+                         const SavedRegisters *registers, bool read)
 {
-    Object *file = process_acquire_file(registers->ebx);
+    Object *file = file_table_acquire(files, registers->ebx);
     if (!file)
-        return SYS_BAD_DESCRIPTOR;
+        return FILE_BAD_DESCRIPTOR;
     const FileOperations *operations = file_operations(file);
-    uint32_t result = SYS_BAD_DESCRIPTOR;
+    int result = FILE_BAD_DESCRIPTOR;
     if (operations && (read ? operations->read != 0 : operations->write != 0))
-        result = transfer(space, registers, operations, read);
+        result = transfer(space, registers, file, operations, read);
     object_release(file);
+    return result;
+}
+
+static int open_path(FileTable *files, const ProcessAddressSpace *space, uint32_t address, uint32_t length)
+{
+    char path[FILE_PATH_MAX];
+    if (!length || length > sizeof(path))
+        return FILE_INVALID;
+    if (!address_space_user_access(space, address, length, false))
+        return SYS_BAD_ADDRESS;
+    kmemcpy_checked(path, sizeof(path), (const char *)address, length);
+    /* Directory scans can span many sectors. This process alone owns its table. */
+    __asm__ volatile ("sti" : : : "memory");
+    int result = file_table_open(files, string_view(path, length));
+    __asm__ volatile ("cli" : : : "memory");
     return result;
 }
 
@@ -63,7 +74,8 @@ void syscall_handler(InterruptFrame *frame)
 {
     SavedRegisters *registers = &frame->registers;
     const ProcessAddressSpace *space = process_current_address_space();
-    if ((frame->resume.cs & 3u) != 3u || !space) {
+    FileTable *files = process_current_files();
+    if ((frame->resume.cs & 3u) != 3u || !space || !files) {
         registers->eax = SYS_UNKNOWN_CALL;
         return;
     }
@@ -71,7 +83,13 @@ void syscall_handler(InterruptFrame *frame)
     switch (registers->eax) {
     case SYS_WRITE:
     case SYS_READ:
-        registers->eax = descriptor_io(space, registers, registers->eax == SYS_READ);
+        registers->eax = descriptor_io(files, space, registers, registers->eax == SYS_READ);
+        return;
+    case SYS_OPEN:
+        registers->eax = open_path(files, space, registers->ebx, registers->ecx);
+        return;
+    case SYS_CLOSE:
+        registers->eax = file_table_close(files, registers->ebx);
         return;
     case SYS_EXIT:
         /* EBX holds the exit status. There is currently no waiting parent. */

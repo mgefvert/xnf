@@ -5,21 +5,11 @@ logs stay in the selected build directory.
 """
 import re
 import socket
-import subprocess
 import sys
 import time
 
 sys.dont_write_bytecode = True
-from qemu_test import configure, HIDDEN
-
-
-def advance_until(guest, condition, failure):
-    deadline = time.monotonic() + 10
-    while not condition():
-        assert time.monotonic() < deadline, failure
-        guest.qmp('cont')
-        time.sleep(0.1)
-        guest.qmp('stop')
+from qemu_test import advance_until, configure, gdb_run
 
 
 def type_keys(guest, *keys):
@@ -28,19 +18,6 @@ def type_keys(guest, *keys):
         guest.qmp('send-key', keys=[{'type': 'qcode', 'data': key} for key in chord],
                   **{'hold-time': 35})
         time.sleep(0.075)
-    guest.qmp('stop')
-
-
-def gdb_run(environment, guest, port, phase, lines):
-    commands = environment.build / f'{guest.name}-{phase}-gdb.txt'
-    commands.write_text('\n'.join([
-        'set pagination off', 'set confirm off', 'set architecture i386',
-        f'target remote 127.0.0.1:{port}', *lines, 'detach', 'quit',
-    ]) + '\n')
-    result = subprocess.run([str(environment.gdb), '-q', '-nx', '-batch', '-x', str(commands)],
-                            capture_output=True, text=True, timeout=20, creationflags=HIDDEN)
-    (environment.build / f'{guest.name}-{phase}-gdb.log').write_text(result.stdout + result.stderr)
-    assert result.returncode == 0 and not re.search(r'^.*Error', result.stderr, re.M), result
     guest.qmp('stop')
 
 

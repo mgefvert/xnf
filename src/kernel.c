@@ -72,6 +72,9 @@ void kernel_main(void)
     kheap_init();
     if (object_manager_init() != OBJECT_OK) kernel_panic("Object", "initialization failed");
     if (!keyboard_init()) kputs("PS/2 keyboard unavailable.\n");
+#ifndef XNF_BUILD_TESTS
+    if (!boot_volume_mount()) kernel_panic("Volume", "boot mount failed");
+#endif
 
     kprintf("Kernel started.\n");
 

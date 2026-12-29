@@ -13,9 +13,33 @@ import re
 import struct
 import subprocess
 import threading
+import time
 
 
 HIDDEN = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+
+
+def advance_until(guest, condition, failure):
+    deadline = time.monotonic() + 10
+    while not condition():
+        assert time.monotonic() < deadline, failure
+        guest.qmp('cont')
+        time.sleep(0.1)
+        guest.qmp('stop')
+
+
+def gdb_run(environment, guest, port, phase, lines):
+    commands = environment.build / f'{guest.name}-{phase}-gdb.txt'
+    commands.write_text('\n'.join([
+        'set pagination off', 'set confirm off', 'set architecture i386',
+        f'target remote 127.0.0.1:{port}', *lines, 'detach', 'quit',
+    ]) + '\n')
+    result = subprocess.run([str(environment.gdb.resolve()), '-q', '-nx', '-batch', '-x', str(commands)],
+                            cwd=environment.build, capture_output=True, text=True, timeout=20,
+                            creationflags=HIDDEN)
+    (environment.build / f'{guest.name}-{phase}-gdb.log').write_text(result.stdout + result.stderr)
+    assert result.returncode == 0 and not re.search(r'^.*Error', result.stderr, re.M), result
+    guest.qmp('stop')
 
 
 class TestEnvironment:

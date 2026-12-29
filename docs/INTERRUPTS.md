@@ -81,9 +81,11 @@ arrives in EAX, with arguments in EBX, ECX, and EDX. The dispatcher keeps IF cle
 for its bounded console write and returns through IRETD with EAX replaced.
 Call 1 is [descriptor write](IO.md#standard-descriptors). Call 2 terminates the
 current process and never returns. EBX carries an exit status reserved
-for a future waiting parent. Call 3 is [descriptor read](IO.md#terminal-input).
-It enables IRQs while waiting and masks them again before copying bytes and
-returning. The syscall frame stays on the blocked process's supervisor stack.
+for a future waiting parent. Call 3 reads from a descriptor. It enables IRQs
+during the read and masks them again before copying bytes and returning.
+The syscall frame stays on the blocked process's supervisor stack while a
+terminal read waits. Calls 4 and 5 [open and close files](FILEIO.md#descriptor-abi).
+Open enables IRQs during directory lookup after copying the validated path.
 An unknown call returns `-38` in EAX.
 
 ## Timer and idle loop

@@ -225,9 +225,9 @@ const ProcessAddressSpace *process_current_address_space(void)
     return active && current->process ? &current->process->space : NULL;
 }
 
-Object *process_acquire_file(uint32_t descriptor)
+FileTable *process_current_files(void)
 {
-    return active && current->process ? file_table_acquire(&current->process->files, descriptor) : NULL;
+    return active && current->process ? &current->process->files : NULL;
 }
 
 static ThreadFrame *select_thread(Thread *thread)

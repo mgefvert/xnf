@@ -4,18 +4,19 @@
 #ifndef XNF_FILE_H
 #define XNF_FILE_H
 
-#include "object.h"
+#include "volume.h"
 
 enum {
     FILE_STDIN = 0,
     FILE_STDOUT = 1,
     FILE_STDERR = 2,
-    FILE_DESCRIPTOR_COUNT = 3
+    FILE_STANDARD_COUNT = 3,
+    FILE_DESCRIPTOR_COUNT = 16
 };
 
 typedef struct FileOperations {
-    uint32_t (*read)(uint8_t *buffer, uint32_t size);
-    uint32_t (*write)(const uint8_t *buffer, uint32_t size);
+    int (*read)(Object *file, uint8_t *buffer, uint32_t size);
+    int (*write)(Object *file, const uint8_t *buffer, uint32_t size);
 } FileOperations;
 
 typedef struct FileTable {
@@ -25,6 +26,8 @@ typedef struct FileTable {
 /* Install standard descriptors into an empty, privately owned table. */
 bool file_table_init_console(FileTable *table);
 void file_table_release(FileTable *table);
+int file_table_open(FileTable *table, StringView path);
+int file_table_close(FileTable *table, uint32_t descriptor);
 
 /* Return an owned reference or null. The caller keeps the table stable. */
 Object *file_table_acquire(const FileTable *table, uint32_t descriptor);

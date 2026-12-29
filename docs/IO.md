@@ -83,7 +83,8 @@ Each new process starts with stdin (0), stdout (1), and stderr (2).
 Stdin, stdout, and stderr use the console terminal.
 Each descriptor owns a separate open-file object. The syscall holds an
 additional reference until the transfer finishes, including during a
-blocking read. Process exit releases the three descriptor references.
+blocking read. Process exit releases all remaining descriptors, including
+[regular files](FILEIO.md).
 
 `write(fd, buffer, length)` uses EAX 1, with EBX holding the descriptor,
 ECX the user buffer address, and EDX the length. The length limit is 256
