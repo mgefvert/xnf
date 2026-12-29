@@ -77,7 +77,8 @@ The technical guides explain current behavior and limitations for any reader.
 6. VMM initializes its virtual arena, then the heap and object manager initialize
    without reserving backing pages. Boot configures the PS/2 keyboard before
    enabling interrupts. Normal boot mounts the embedded FAT32 volume as
-   `boot:`, starts the scheduler and terminal worker, launches the
+   `boot:` and the synthetic `sys:` volume, starts the scheduler and
+   terminal and clock workers, launches the
    `cmd.x` shell from the volume, and retires the bootstrap context. The
    kernel idles when no process is runnable. Test builds retain the bootstrap
    idle loop for fixtures.
@@ -99,10 +100,11 @@ when the infrastructure and allocators are ready.
 | `kernel/src/mem/kheap.c` | Byte-sized object allocations inside VMM-backed extents |
 | `kernel/src/core/helpers.c` | Managed strings, byte helpers, and borrowed-pointer containers |
 | `kernel/src/core/object.c` | Typed object lifetime and named-object registry |
-| `kernel/src/drivers/` | VGA, PS/2 keyboard, CMOS RTC, and RAM block device |
+| `kernel/src/drivers/` | VGA, PS/2 keyboard, CMOS RTC, PIT-backed timekeeping, and RAM block device |
 | `kernel/src/io/terminal.c` | Console line editing, echo, and completed-line reads |
 | `kernel/src/io/file.c` | Object-backed open files and descriptor tables |
 | `kernel/src/io/volume.c`, `kernel/src/io/fat32.c` | Named volumes and the read-only FAT32 backend |
+| `kernel/src/io/system_volume.c` | Synthetic `sys:` namespace and clock snapshots |
 | `kernel/arch/i386/interrupts.asm`, `kernel/arch/i386/interrupts.c` | Hardware entry/exit and exception diagnostics |
 | `kernel/arch/i386/threads.asm`, `kernel/src/proc/scheduler.c` | Kernel thread entry, scheduling, and stack lifetime |
 | `user/hello/hello.asm`, `tests/kernel/hello_image.asm` | Ring-3 hello fixture embedded in test kernels |

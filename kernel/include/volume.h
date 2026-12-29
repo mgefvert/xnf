@@ -21,18 +21,31 @@ enum {
 
 typedef struct VolumeFile {
     Object *volume;              /* Owned reference on successful open. */
-    uint32_t cluster;
     uint32_t size;
     uint32_t offset;
-    uint32_t first_cluster;
+    union {
+        struct {
+            uint32_t cluster;
+            uint32_t first_cluster;
+        };
+        uint8_t snapshot[24];    /* An immutable, newline-terminated system file. */
+    };
 } VolumeFile;
 
 typedef struct VolumeDirectory {
     Object *volume;
-    Fat32Directory cursor;
+    union {
+        Fat32Directory cursor;
+        struct {
+            bool clock;
+            uint32_t index;
+        } system;
+    };
 } VolumeDirectory;
 
 bool boot_volume_mount(void);
+bool system_volume_mount(void);
+int volume_read_name(uint32_t index, XnfVolumeEntry *entry);
 /* The immutable payload must outlive the mount and every open file using it. */
 int volume_mount_fat32(StringView drive, const uint8_t *bytes, uint32_t size);
 int volume_unmount(StringView drive);

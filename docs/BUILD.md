@@ -156,8 +156,8 @@ cmake --build cmake-build-debug --target run
 
 Equivalently, launch QEMU with `-drive format=raw,file=PATH_TO_BUILD/xnf.img`.
 The normal image should report memory initialization and paging success, reach
-`Kernel started.`, and prompt with `boot:\>`. Try `ls`, `cat readme.txt`,
-or `cd docs`. XNF assumes the BIOS VGA
+`Kernel started.`, and prompt with `boot:\>`. Try `lsvol`, `cat readme.txt`,
+or `cat sys:/clock/rtc`. XNF assumes the BIOS VGA
 text mode; see [I/O](IO.md) and
 [interrupts](INTERRUPTS.md).
 Full E820 and memblock maps and paging layout diagnostics are printed
@@ -180,6 +180,7 @@ cmake --build cmake-build-tests
 python tests/boot_qemu.py --build cmake-build-debug
 python tests/boot_qemu.py --build cmake-build-tests
 python tests/cmd_qemu.py --build cmake-build-debug
+python tests/clock_qemu.py --build cmake-build-debug
 python tests/hello_qemu.py --build cmake-build-tests
 python tests/fileio_qemu.py --build cmake-build-tests
 python tests/pmm_qemu.py --build cmake-build-tests
@@ -209,7 +210,9 @@ arguments and descriptor permissions. Process cleanup tests cover two live
 processes, normal exit, user faults, and partial startup failure, checking
 that heap and page ownership return to baseline.
 The shell checks use the normal image and inject PS/2 keys to exercise
-directory enumeration, file reads, directory changes, and exit. The hello
+directory enumeration, file reads, directory changes, and exit. The clock
+test starts QEMU with a fixed RTC and exercises drive switching and
+both clock files. The hello
 checks use the test build and inject PS/2 keys after observing the greeting process on the
 terminal wait queue. They verify echoed edits while the read stays blocked
 and a greeting after Enter. Test builds also confirm that a complete line

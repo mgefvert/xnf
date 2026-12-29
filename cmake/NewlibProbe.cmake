@@ -46,14 +46,15 @@ function(add_newlib_program output source object_name map_name)
     )
 endfunction()
 
-set(NEWLIB_DIVISION_OBJECT "${CMAKE_BINARY_DIR}/user_divmoddi4.obj")
-add_custom_command(
-    OUTPUT "${NEWLIB_DIVISION_OBJECT}"
-    COMMAND "${KERNEL_C_COMPILER}" ${KERNEL_C_FLAGS} -Os
-        -c "${CMAKE_CURRENT_SOURCE_DIR}/user/newlib/divmoddi4.c" -o "${NEWLIB_DIVISION_OBJECT}"
-    DEPENDS user/newlib/divmoddi4.c
-    VERBATIM
-)
-
 add_newlib_program("${USER_NEWLIB_PROBE}" user/newlib/probe.c probe newlib)
-add_newlib_program("${USER_SAYTIME}" user/saytime/saytime.c saytime saytime "${NEWLIB_DIVISION_OBJECT}")
+if(USER_SAYTIME)
+    set(NEWLIB_DIVISION_OBJECT "${CMAKE_BINARY_DIR}/user_divmoddi4.obj")
+    add_custom_command(
+        OUTPUT "${NEWLIB_DIVISION_OBJECT}"
+        COMMAND "${KERNEL_C_COMPILER}" ${KERNEL_C_FLAGS} -Os
+            -c "${CMAKE_CURRENT_SOURCE_DIR}/user/newlib/divmoddi4.c" -o "${NEWLIB_DIVISION_OBJECT}"
+        DEPENDS user/newlib/divmoddi4.c
+        VERBATIM
+    )
+    add_newlib_program("${USER_SAYTIME}" user/saytime/saytime.c saytime saytime "${NEWLIB_DIVISION_OBJECT}")
+endif()

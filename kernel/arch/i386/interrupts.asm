@@ -20,9 +20,7 @@ PIC_SLAVE_COMMAND    equ 0xA0
 PIC_SLAVE_DATA       equ 0xA1
 PIT_CHANNEL0_DATA    equ 0x40
 PIT_COMMAND          equ 0x43
-; The PIT's approximately 1,193,182 Hz input divided by 11,932 yields
-; approximately 100 Hz. Round to the nearest representable divisor.
-PIT_CHANNEL0_DIVISOR equ 11932
+; PIT_CHANNEL0_DIVISOR comes from the build so the software clock uses it too.
 
 extern _exception_handler
 extern _timer_handler

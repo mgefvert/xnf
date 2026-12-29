@@ -11,8 +11,18 @@
 decodes binary or BCD fields and 12- or 24-hour time, and validates the
 Gregorian date. When the century byte is unavailable, two-digit years
 are interpreted in 1970–2069. XNF treats the RTC calendar as UTC and
-returns whole epoch seconds to Newlib through `SYS_TIME`. The PIT remains
-the scheduler's tick source.
+uses the calendar to seed the software clock. The PIT remains the
+scheduler's tick source and advances a separate elapsed-time counter.
+The clock uses the programmed PIT divisor and carries fractional
+microseconds between IRQs. Readers briefly mask IRQs to copy a coherent
+sample on i686. `clock_monotonic_us()` serves elapsed-time callers, while
+`clock_realtime_us()` and `clock_realtime_seconds()` report UTC.
+
+A kernel worker checks CMOS about once a minute. A difference above one
+second resets the UTC anchor and leaves elapsed time intact. The two
+[clock files](FILEIO.md#system-volume) expose the current CMOS calendar
+and maintained UTC clock. Newlib's `SYS_TIME` returns maintained UTC in
+whole seconds. PIT-backed readings advance in approximately 10 ms steps.
 
 ## Text memory and color
 

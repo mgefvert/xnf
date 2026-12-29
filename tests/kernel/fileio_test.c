@@ -1,4 +1,5 @@
 /* Mount the production payload, run the file probe, then verify ownership. */
+#include "clock.h"
 #include "kheap.h"
 #include "kernel_test.h"
 #include "mm.h"
@@ -57,6 +58,27 @@ static void check_cluster_chains(void)
         kernel_panic("File I/O test", "fixture unmount failed");
 }
 
+static void check_clock_snapshot(void)
+{
+    VolumeFile file;
+    if (!system_volume_mount() || volume_open(STRING_VIEW_LITERAL("SYS:/CLOCK/USEC"), &file))
+        kernel_panic("File I/O test", "clock open failed");
+    uint8_t snapshot[sizeof(file.snapshot)];
+    uint64_t before = clock_monotonic_us();
+    if (volume_read(&file, snapshot, 2) != 2 || !scheduler_sleep(3) ||
+        clock_monotonic_us() <= before ||
+        volume_read(&file, snapshot + 2, sizeof(snapshot) - 2) != (int)file.size - 2 ||
+        volume_read(&file, snapshot, 1) != 0 || volume_seek(&file, 0, XNF_SEEK_SET) != 0)
+        kernel_panic("File I/O test", "clock snapshot cursor failed");
+    uint8_t again[sizeof(snapshot)];
+    if (volume_read(&file, again, sizeof(again)) != (int)file.size ||
+        snapshot[file.size - 1] != '\n' || kmemcmp(snapshot, again, file.size))
+        kernel_panic("File I/O test", "clock snapshot changed across reads");
+    object_release(file.volume);
+    if (volume_unmount(STRING_VIEW_LITERAL("sys")))
+        kernel_panic("File I/O test", "sys unmount failed");
+}
+
 void fileio_test_start(void)
 {
     uint32_t allocated = kheap_live_allocations();
@@ -64,6 +86,7 @@ void fileio_test_start(void)
     if (!scheduler_start(0, 0) || !boot_volume_mount())
         kernel_panic("File I/O test", "startup failed");
     check_cluster_chains();
+    check_clock_snapshot();
 
     VolumeFile pinned;
     if (volume_open(STRING_VIEW_LITERAL("boot:\\readme.txt"), &pinned) ||

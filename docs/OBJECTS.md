@@ -51,8 +51,8 @@ keys. Type identity is the descriptor pointer, not its name or a structural
 comparison. `object_type(object)` returns the borrowed descriptor and its
 name is available as `object_type(object)->name`. The caller must hold an
 object reference while using the returned pointer. It returns null for a null
-object or before manager initialization. The registry does not yet expose
-enumeration; a future registry walker can use the same descriptor and name.
+object or before manager initialization. The registry can enumerate names
+of a given type through `object_name_at()`.
 
 `object_create(type, &object)` returns `OBJECT_OK` and one caller-owned
 reference. The manager allocates a private header and the body together with
@@ -108,7 +108,9 @@ Publication or lookup returns `OBJECT_REFERENCE_LIMIT` on reference overflow;
 publication returns `OBJECT_NO_MEMORY` if it cannot allocate its registry or
 entry. The registry owns copied keys, while its Dictionary stores object
 pointers; the manager explicitly accounts for the corresponding strong
-references. It does not expose enumeration or a list of unnamed objects.
+references. `object_name_at()` copies one indexed name under the preemption
+guard. The index is valid for the current registry state and the caller
+owns the copy.
 
 ## Name syntax
 

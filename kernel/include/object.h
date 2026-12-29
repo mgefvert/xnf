@@ -61,4 +61,7 @@ void *object_body(Object *object, const ObjectType *expected_type);
 ObjectResult object_publish(StringView name, Object *object);
 ObjectResult object_unpublish(StringView name, Object *expected_object);
 
+/* Copy the indexed published name of this type while the registry is stable. */
+bool object_name_at(const ObjectType *type, uint32_t index, char *name, uint32_t capacity);
+
 #endif

@@ -4,6 +4,7 @@
  */
 
 #include "types.h"
+#include "clock.h"
 #include "conio.h"
 #include "memory.h"
 #include "paging.h"
@@ -31,6 +32,7 @@ void timer_handler(void)
     /* Do no printing or allocation here: the IRQ may interrupt those services
        while their normal-context state is only partly updated. */
     ++timer_ticks;
+    clock_tick();
 #ifdef XNF_BUILD_TESTS
     scheduler_test_wait_tick();
 #endif
@@ -64,9 +66,11 @@ void kernel_main(void)
     vmm_init();
     kheap_init();
     if (object_manager_init() != OBJECT_OK) kernel_panic("Object", "initialization failed");
+    clock_resync();
     if (!keyboard_init()) kputs("PS/2 keyboard unavailable.\n");
 #ifndef XNF_BUILD_TESTS
     if (!boot_volume_mount()) kernel_panic("Volume", "boot mount failed");
+    if (!system_volume_mount()) kernel_panic("Volume", "sys mount failed");
 #endif
 
     kprintf("Kernel started.\n");
@@ -91,6 +95,7 @@ void kernel_main(void)
     __asm__ volatile ("sti" : : : "memory");
     if (!scheduler_start(0, 0)) kernel_panic("Scheduler", "startup failed");
     if (!terminal_start()) kernel_panic("Terminal", "worker startup failed");
+    if (!scheduler_create(clock_resync_worker)) kernel_panic("Clock", "worker startup failed");
     if (!start_process_from_path(STRING_VIEW_LITERAL("boot:\\cmd.x")))
         kernel_panic("Process", "cmd.x startup failed");
     scheduler_finish_bootstrap();

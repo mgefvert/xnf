@@ -94,7 +94,8 @@ Calls 9 and 10 [query descriptor state and seek](FILEIO.md#descriptor-abi).
 Call 11 runs a foreground executable. EBX and ECX pass an absolute path
 as for `open`. EAX returns its exit status after cleanup or a negative
 launch error. Call 12 takes a writable 8-byte buffer in EBX and writes
-unsigned UTC seconds since 1970. An unavailable RTC returns `-5`.
+unsigned UTC seconds since 1970 from the maintained clock. An unavailable
+wall clock returns `-5`. Call 13 [enumerates mounted volumes](FILEIO.md#descriptor-abi).
 An unknown call returns `-38` in EAX.
 
 ## Timer and idle loop

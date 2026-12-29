@@ -4,7 +4,7 @@
  */
 #include "interrupt_frame.h"
 #include "process.h"
-#include "rtc.h"
+#include "clock.h"
 
 enum {
     SYS_BAD_ADDRESS = -XNF_EFAULT,
@@ -72,13 +72,21 @@ static int read_time(const ProcessAddressSpace *space, uint32_t address)
     uint64_t seconds;
     if (!address_space_user_access(space, address, sizeof(seconds), true))
         return SYS_BAD_ADDRESS;
-    __asm__ volatile ("sti" : : : "memory");
-    bool valid = rtc_utc_seconds(&seconds);
-    __asm__ volatile ("cli" : : : "memory");
-    if (!valid)
+    if (!clock_realtime_seconds(&seconds))
         return -XNF_EIO;
     kmemcpy_checked((void *)address, sizeof(seconds), &seconds, sizeof(seconds));
     return 0;
+}
+
+static int read_volume_name(const ProcessAddressSpace *space, uint32_t index, uint32_t address)
+{
+    XnfVolumeEntry entry;
+    if (!address_space_user_access(space, address, sizeof(entry), true))
+        return SYS_BAD_ADDRESS;
+    int result = volume_read_name(index, &entry);
+    if (result > 0)
+        kmemcpy_checked((void *)address, sizeof(entry), &entry, sizeof(entry));
+    return result;
 }
 
 static int read_dir(FileTable *files, const ProcessAddressSpace *space, uint32_t descriptor, uint32_t address)
@@ -150,6 +158,9 @@ void syscall_handler(InterruptFrame *frame)
         return;
     case SYS_TIME:
         registers->eax = read_time(space, registers->ebx);
+        return;
+    case SYS_READVOL:
+        registers->eax = read_volume_name(space, registers->ebx, registers->ecx);
         return;
     case SYS_READDIR:
         registers->eax = read_dir(files, space, registers->ebx, registers->ecx);

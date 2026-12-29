@@ -6,9 +6,10 @@
 
 enum {
     SYS_WRITE = 1, SYS_EXIT, SYS_READ, SYS_OPEN, SYS_CLOSE, SYS_OPENDIR, SYS_READDIR,
-    SYS_SBRK, SYS_FSTAT, SYS_SEEK, SYS_RUN, SYS_TIME,
+    SYS_SBRK, SYS_FSTAT, SYS_SEEK, SYS_RUN, SYS_TIME, SYS_READVOL,
     XNF_IO_MAX = 256,
-    XNF_PATH_MAX = 127
+    XNF_PATH_MAX = 127,
+    XNF_VOLUME_NAME_MAX = 119
 };
 
 /* Syscalls return the negative of these values on failure. */
@@ -22,6 +23,10 @@ typedef struct XnfDirEntry {
     char name[13];              /* Lowercase 8.3, including the terminator. */
     uint8_t directory;          /* 1 for a directory, 0 for a regular file. */
 } XnfDirEntry;
+
+typedef struct XnfVolumeEntry {
+    char name[XNF_VOLUME_NAME_MAX + 1];
+} XnfVolumeEntry;
 
 enum {
     XNF_FILE_REGULAR = 1, XNF_FILE_DIRECTORY, XNF_FILE_TERMINAL,

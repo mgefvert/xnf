@@ -258,3 +258,23 @@ ObjectResult object_unpublish(StringView name, Object *object)
     if (dying) destroy_object(object);
     return result;
 }
+
+bool object_name_at(const ObjectType *type, uint32_t index, char *name, uint32_t capacity)
+{
+    bool copied = false;
+    preempt_disable();
+    if (registry) {
+        DictionaryIterator iterator = dictionary_iter_begin(registry);
+        StringView key;
+        void *value;
+        while (dictionary_iter_next(&iterator, &key, &value)) {
+            const Object *object = value;
+            if (object->type == type && index-- == 0) {
+                copied = kstr_copy(name, capacity, key);
+                break;
+            }
+        }
+    }
+    preempt_enable();
+    return copied;
+}

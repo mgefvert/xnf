@@ -1,4 +1,4 @@
-/* XNF command interpreter. The shell owns its current boot: directory. */
+/* XNF command interpreter. The shell owns its current drive and directory. */
 #include "xnf_abi.h"
 #include <stdbool.h>
 
@@ -55,20 +55,30 @@ static char lowercase(char c)
 
 static bool resolve_path(const char *argument, char path[XNF_PATH_MAX + 1])
 {
-    const uint32_t root_length = sizeof(root) - 1;
-    const char *base = cwd;
-    if (length(argument) >= 5 && lowercase(argument[0]) == 'b' &&
-        lowercase(argument[1]) == 'o' && lowercase(argument[2]) == 'o' &&
-        lowercase(argument[3]) == 't' && argument[4] == ':') {
-        argument += 5;
+    uint32_t drive = 0;
+    while (argument[drive] && argument[drive] != ':' && !separator(argument[drive]))
+        ++drive;
+
+    uint32_t used, root_length;
+    if (argument[drive] == ':') {
+        if (!drive || drive + 2 > XNF_PATH_MAX)
+            return false;
+        for (uint32_t i = 0; i < drive; ++i)
+            path[i] = lowercase(argument[i]);
+        path[drive] = ':';
+        path[drive + 1] = '\\';
+        used = root_length = drive + 2;
+        argument += drive + 1;
         if (*argument && !separator(*argument))
             return false;
-        base = root;
-    } else if (separator(*argument)) {
-        base = root;
+    } else {
+        copy_string(path, cwd);
+        root_length = 0;
+        while (path[root_length] != ':')
+            ++root_length;
+        root_length += 2;
+        used = separator(*argument) ? root_length : length(path);
     }
-    copy_string(path, base);
-    uint32_t used = length(path);
     while (*argument) {
         if (separator(*argument)) {
             ++argument;
@@ -98,6 +108,19 @@ static bool resolve_path(const char *argument, char path[XNF_PATH_MAX + 1])
     }
     path[used] = 0;
     return true;
+}
+
+static void list_volumes(void)
+{
+    XnfVolumeEntry entry;
+    uint32_t index = 0;
+    int result;
+    while ((result = syscall(SYS_READVOL, index++, (uint32_t)&entry, 0)) > 0) {
+        print(1, entry.name);
+        print(1, ":\n");
+    }
+    if (result < 0)
+        print(2, "lsvol: cannot read volumes\n");
 }
 
 static void cat(const char *path)
@@ -181,6 +204,13 @@ int user_main(void)
 
         if (equal(command, "exit") && !*argument)
             return 0;
+        if (equal(command, "lsvol")) {
+            if (*argument)
+                print(2, "Usage: lsvol\n");
+            else
+                list_volumes();
+            continue;
+        }
         if (equal(command, "cd") && !*argument) {
             print(1, cwd);
             print(1, "\n");
@@ -192,7 +222,7 @@ int user_main(void)
         if (external) {
             uint32_t size = length(command);
             if (size < 3 || !equal(command + size - 2, ".x")) {
-                print(2, "Commands: ls, cat, cd, exit, or a .x path\n");
+                print(2, "Commands: ls, lsvol, cat, cd, exit, or a .x path\n");
                 continue;
             }
             if (*argument) {
@@ -206,7 +236,7 @@ int user_main(void)
         }
         char path[XNF_PATH_MAX + 1];
         if (!resolve_path(external ? command : argument, path)) {
-            print(2, "Invalid boot: path\n");
+            print(2, "Invalid path\n");
             continue;
         }
         if (external) {

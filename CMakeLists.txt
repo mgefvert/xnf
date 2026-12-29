@@ -45,14 +45,21 @@ set(DISK_IMAGE "${CMAKE_BINARY_DIR}/xnf.img")
 
 # Keep the user linker and kernel loader on the same fixed image base.
 set(USER_IMAGE_BASE 0x10000000)
+# The PIT setup and the software clock account for the same hardware divisor.
+set(XNF_PIT_DIVISOR 11932)
 set(BOOT_VOLUME_BIN "${CMAKE_BINARY_DIR}/boot_volume.bin")
 set(BOOT_VOLUME_OBJECT "${CMAKE_BINARY_DIR}/boot_volume.obj")
 set(USER_CMD "${CMAKE_BINARY_DIR}/cmd.x")
 set(BOOT_VOLUME_PROGRAMS "${USER_CMD}")
 if(XNF_NEWLIB_ARCHIVE)
     set(USER_NEWLIB_PROBE "${CMAKE_BINARY_DIR}/newlib.x")
-    set(USER_SAYTIME "${CMAKE_BINARY_DIR}/saytime.x")
-    list(APPEND BOOT_VOLUME_PROGRAMS "${USER_NEWLIB_PROBE}" "${USER_SAYTIME}")
+    list(APPEND BOOT_VOLUME_PROGRAMS "${USER_NEWLIB_PROBE}")
+    # Interactive programs run on the normal boot path. Keep the test-only
+    # image's conventional-memory footprint to the fixtures it executes.
+    if(NOT XNF_BUILD_TESTS)
+        set(USER_SAYTIME "${CMAKE_BINARY_DIR}/saytime.x")
+        list(APPEND BOOT_VOLUME_PROGRAMS "${USER_SAYTIME}")
+    endif()
 endif()
 
 set(BOOT_VOLUME_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/disks/boot")
@@ -78,6 +85,7 @@ add_custom_command(
     OUTPUT "${KERNEL_ASM_OBJECT}"
     COMMAND "${NASM_EXECUTABLE}"
         -f win32
+        "-DPIT_CHANNEL0_DIVISOR=${XNF_PIT_DIVISOR}"
         "-I${CMAKE_CURRENT_SOURCE_DIR}/kernel/arch/i386/"
         -o "${KERNEL_ASM_OBJECT}"
         "${CMAKE_CURRENT_SOURCE_DIR}/kernel/boot/kernel.asm"
@@ -94,12 +102,14 @@ add_custom_command(
 set(KERNEL_C_SOURCES
     kernel/src/mem/address_space.c
     kernel/boot/boot_memory.c
+    kernel/src/drivers/clock.c
     kernel/src/drivers/conio.c
     kernel/src/io/file.c
     kernel/src/proc/executable.c
     kernel/src/io/fat32.c
     kernel/src/drivers/ramdisk.c
     kernel/src/io/volume.c
+    kernel/src/io/system_volume.c
     kernel/src/core/helpers.c
     kernel/arch/i386/interrupts.c
     kernel/src/core/kernel.c
@@ -176,6 +186,7 @@ target_include_directories(kernel_c_model PRIVATE kernel/include include)
 # Explicit i686 minimum; assembly checks CPUID before entering C. Keep the
 # IDE model and actual freestanding compile flags identical.
 set(KERNEL_C_FLAGS
+    -DXNF_PIT_DIVISOR=${XNF_PIT_DIVISOR}
     # Freestanding compilation still needs explicit exclusions: GCC must not
     # emit PIE relocations, stack-protector calls, or SSE/MMX state we do not set up.
     -m32 -march=i686 -mno-sse -mno-mmx

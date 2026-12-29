@@ -183,7 +183,7 @@ static int resolve_entry(const Fat32 *fat, StringView path, DirectoryEntry *entr
     uint32_t start = 0;
     for (;;) {
         uint32_t end = start;
-        while (end < path.length && path.data[end] != '\\')
+        while (end < path.length && path.data[end] != '\\' && path.data[end] != '/')
             ++end;
         uint8_t name[11];
         if (!short_name(string_view(path.data + start, end - start), name))

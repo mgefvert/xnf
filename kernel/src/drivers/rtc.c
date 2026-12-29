@@ -64,9 +64,14 @@ static uint32_t leap_years_through(uint32_t year)
     return year / 4 - year / 100 + year / 400;
 }
 
-static bool to_epoch(const RtcSample *sample, uint64_t *seconds)
+static uint32_t days_in_month(uint32_t month, uint32_t year)
 {
     static const uint8_t month_days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    return month_days[month - 1] + (month == 2 && leap_year(year));
+}
+
+static bool decode_date(const RtcSample *sample, RtcDate *date)
+{
     const bool binary = sample->mode & RTC_BINARY;
     int second = decode(sample->seconds, binary), minute = decode(sample->minutes, binary);
     int hour = decode(sample->hours & ~RTC_PM, binary), day = decode(sample->day, binary);
@@ -85,25 +90,34 @@ static bool to_epoch(const RtcSample *sample, uint64_t *seconds)
     }
     /* Without a century byte interpret the two-digit year in 1970–2069. */
     year += century >= 19 && century <= 99 ? century * 100 : (year >= 70 ? 1900 : 2000);
-    if (year < 1970 || day < 1 || day > month_days[month - 1] + (month == 2 && leap_year(year)))
+    if (year < 1970 || day < 1 || (uint32_t)day > days_in_month(month, year))
         return false;
-    uint32_t days = (uint32_t)(year - 1970) * 365u +
-                    leap_years_through(year - 1) - leap_years_through(1969);
-    for (int i = 1; i < month; ++i)
-        days += month_days[i - 1] + (i == 2 && leap_year(year));
-    days += (uint32_t)(day - 1);
-    *seconds = (uint64_t)days * 86400u + (uint32_t)(hour * 3600 + minute * 60 + second);
+    *date = (RtcDate){year, month, day, hour, minute, second};
     return true;
 }
 
-bool rtc_utc_seconds(uint64_t *seconds)
+bool rtc_utc_date(RtcDate *date)
 {
     /* Two matching samples reject a rollover that slips between UIP checks.
        Limit retries so an absent or stuck clock cannot hang a caller. */
     for (uint32_t i = 0; i < RTC_RETRIES; ++i) {
         RtcSample first, next;
         if (read_sample(&first) && read_sample(&next) && !kmemcmp(&first, &next, sizeof(first)))
-            return to_epoch(&next, seconds);
+            return decode_date(&next, date);
     }
     return false;
+}
+
+bool rtc_utc_seconds(uint64_t *seconds)
+{
+    RtcDate date;
+    if (!rtc_utc_date(&date))
+        return false;
+    uint32_t days = (date.year - 1970) * 365u +
+                    leap_years_through(date.year - 1) - leap_years_through(1969);
+    for (uint32_t month = 1; month < date.month; ++month)
+        days += days_in_month(month, date.year);
+    days += date.day - 1;
+    *seconds = (uint64_t)days * 86400u + date.hour * 3600u + date.minute * 60u + date.second;
+    return true;
 }

@@ -2,13 +2,20 @@
 #include <limits.h>
 #include "volume.h"
 #include "fat32.h"
+#include "system_volume.h"
 
 extern const uint8_t boot_volume_bytes[];
 extern const uint32_t boot_volume_size;
 
-static const ObjectType volume_type = {"FAT32 volume", sizeof(Fat32), 0};
+typedef struct MountedVolume {
+    Fat32 fat;
+    bool system;
+} MountedVolume;
+
+static const ObjectType volume_type = {"Mounted volume", sizeof(MountedVolume), 0};
 
 enum { VOLUME_PREFIX = sizeof("/volume/") - 1 };
+_Static_assert(XNF_VOLUME_NAME_MAX + VOLUME_PREFIX == OBJECT_NAME_MAX, "volume name ABI");
 
 static bool volume_key(StringView drive, char key[OBJECT_NAME_MAX])
 {
@@ -26,26 +33,46 @@ static bool volume_key(StringView drive, char key[OBJECT_NAME_MAX])
     return true;
 }
 
+static int mount(StringView name, const MountedVolume *volume)
+{
+    Object *object;
+    if (object_create(&volume_type, &object) != OBJECT_OK)
+        return FILE_NO_MEMORY;
+    MountedVolume *body = object_body(object, &volume_type);
+    *body = *volume;
+    ObjectResult result = object_publish(name, object);
+    object_release(object);
+    if (result == OBJECT_NAME_EXISTS)
+        return FILE_EXISTS;
+    return result == OBJECT_OK ? 0 : FILE_NO_MEMORY;
+}
+
 int volume_mount_fat32(StringView drive, const uint8_t *bytes, uint32_t size)
 {
     char key[OBJECT_NAME_MAX];
     if (!volume_key(drive, key))
         return FILE_INVALID;
     RamDisk disk;
-    Fat32 fat;
-    if (!bytes || !ramdisk_init(&disk, bytes, size) || !fat32_mount(&fat, &disk))
+    MountedVolume volume = {0};
+    if (!bytes || !ramdisk_init(&disk, bytes, size) || !fat32_mount(&volume.fat, &disk))
         return FILE_IO_ERROR;
+    return mount(string_view(key, VOLUME_PREFIX + drive.length), &volume);
+}
 
-    Object *object;
-    if (object_create(&volume_type, &object) != OBJECT_OK)
-        return FILE_NO_MEMORY;
-    Fat32 *body = object_body(object, &volume_type);
-    *body = fat;
-    ObjectResult result = object_publish(string_view(key, VOLUME_PREFIX + drive.length), object);
-    object_release(object);
-    if (result == OBJECT_NAME_EXISTS)
-        return FILE_EXISTS;
-    return result == OBJECT_OK ? 0 : FILE_NO_MEMORY;
+bool system_volume_mount(void)
+{
+    const MountedVolume volume = {.system = true};
+    return mount(STRING_VIEW_LITERAL("/volume/sys"), &volume) == 0;
+}
+
+int volume_read_name(uint32_t index, XnfVolumeEntry *entry)
+{
+    char key[OBJECT_NAME_MAX + 1];
+    if (!object_name_at(&volume_type, index, key, sizeof(key)))
+        return 0;
+    *entry = (XnfVolumeEntry){0};
+    kstr_copy(entry->name, sizeof(entry->name), string_view_cstr(key + VOLUME_PREFIX));
+    return 1;
 }
 
 bool boot_volume_mount(void)
@@ -76,8 +103,14 @@ static int resolve_volume(StringView path, Object **object, StringView *relative
     uint32_t i = 0;
     while (i < path.length && path.data[i] != ':')
         ++i;
-    if (!i || i + 2 > path.length || path.data[i + 1] != '\\')
+    if (!i || i == path.length)
         return FILE_INVALID;
+    uint32_t start = i + 1;
+    if (start < path.length) {
+        if (path.data[start] != '\\' && path.data[start] != '/')
+            return FILE_INVALID;
+        ++start;
+    }
 
     char key[OBJECT_NAME_MAX];
     if (!volume_key(string_view(path.data, i), key))
@@ -86,24 +119,28 @@ static int resolve_volume(StringView path, Object **object, StringView *relative
     if (lookup != OBJECT_OK)
         return lookup == OBJECT_REFERENCE_LIMIT ? FILE_NO_MEMORY : FILE_NO_DEVICE;
 
-    *relative = string_view(path.data + i + 2, path.length - i - 2);
+    *relative = string_view(path.data + start, path.length - start);
     return 0;
 }
 
 int volume_open(StringView path, VolumeFile *file)
 {
-    VolumeFile opened;
+    VolumeFile opened = {0};
     StringView relative;
     int result = resolve_volume(path, &opened.volume, &relative);
     if (result < 0)
         return result;
-    result = fat32_open(object_body(opened.volume, &volume_type), relative, &opened.cluster, &opened.size);
+    const MountedVolume *volume = object_body(opened.volume, &volume_type);
+    if (volume->system)
+        result = system_file_open(relative, &opened);
+    else {
+        result = fat32_open(&volume->fat, relative, &opened.cluster, &opened.size);
+        opened.first_cluster = opened.cluster;
+    }
     if (result < 0) {
         object_release(opened.volume);
         return result;
     }
-    opened.offset = 0;
-    opened.first_cluster = opened.cluster;
     *file = opened;
     return 0;
 }
@@ -115,7 +152,9 @@ int volume_opendir(StringView path, VolumeDirectory *directory)
     int result = resolve_volume(path, &opened.volume, &relative);
     if (result < 0)
         return result;
-    result = fat32_opendir(object_body(opened.volume, &volume_type), relative, &opened.cursor);
+    const MountedVolume *volume = object_body(opened.volume, &volume_type);
+    result = volume->system ? system_dir_open(relative, &opened) :
+             fat32_opendir(&volume->fat, relative, &opened.cursor);
     if (result < 0) {
         object_release(opened.volume);
         return result;
@@ -126,7 +165,9 @@ int volume_opendir(StringView path, VolumeDirectory *directory)
 
 int volume_readdir(VolumeDirectory *directory, XnfDirEntry *entry)
 {
-    return fat32_readdir(object_body(directory->volume, &volume_type), &directory->cursor, entry);
+    const MountedVolume *volume = object_body(directory->volume, &volume_type);
+    return volume->system ? system_dir_read(directory, entry) :
+           fat32_readdir(&volume->fat, &directory->cursor, entry);
 }
 
 int volume_read(VolumeFile *file, uint8_t *buffer, uint32_t size)
@@ -140,7 +181,13 @@ int volume_read(VolumeFile *file, uint8_t *buffer, uint32_t size)
         size = INT_MAX;
     if (!size)
         return 0;
-    int count = fat32_read(object_body(file->volume, &volume_type), &file->cluster,
+    const MountedVolume *volume = object_body(file->volume, &volume_type);
+    if (volume->system) {
+        kmemcpy_checked(buffer, size, file->snapshot + file->offset, size);
+        file->offset += size;
+        return (int)size;
+    }
+    int count = fat32_read(&volume->fat, &file->cluster,
                            file->offset, buffer, size);
     if (count > 0)
         file->offset += (uint32_t)count;
@@ -162,10 +209,15 @@ int volume_seek(VolumeFile *file, int offset, uint32_t origin)
         return FILE_OVERFLOW;
 
     uint32_t next = (uint32_t)position;
+    const MountedVolume *volume = object_body(file->volume, &volume_type);
+    if (volume->system) {
+        file->offset = next;
+        return (int)next;
+    }
     uint32_t cluster = file->first_cluster;
     /* At a cluster boundary read() advances from the preceding cluster. */
     if (next && next < file->size) {
-        int result = fat32_cluster_at(object_body(file->volume, &volume_type), cluster, next - 1);
+        int result = fat32_cluster_at(&volume->fat, cluster, next - 1);
         if (result < 0)
             return result;
         cluster = (uint32_t)result;

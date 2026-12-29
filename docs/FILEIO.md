@@ -1,13 +1,15 @@
 # XNF volumes and files
 
-Normal boot mounts the embedded FAT32 volume as **boot:** before starting the
-scheduler. The volume supplies read-only system data from [disks/boot](../disks/boot).
+Normal boot mounts the embedded FAT32 volume as **boot:** and the synthetic
+device namespace as **sys:** before starting the scheduler. The FAT32 volume
+supplies read-only system data from [disks/boot](../disks/boot).
 The build ships `readme.txt` and the [command shell](#xnf-executables). The BIOS still loads the kernel from
 its boot device. At runtime, `boot:` reads the kernel-resident payload.
 
 ## Drive names and ownership
 
-A file path has the form `boot:\readme.txt` or `boot:\docs\readme.txt`.
+A file path has the form `boot:\readme.txt` or `sys:/clock/rtc`.
+Both slash styles are accepted. A drive followed by a colon alone names its root.
 Drive names allow ASCII letters, digits, underscores, and hyphens. The volume
 layer lowercases the drive name and looks up a typed object under
 `/volume/<drive>` in the [Object Manager](OBJECTS.md). FAT32 and the volume
@@ -34,6 +36,7 @@ Calls use `int 0x80`, the call number in EAX, and the result in EAX.
 | `readdir` (7) | EBX is the directory descriptor and ECX points to a writable `XnfDirEntry`. Returns 1 for an entry and 0 at end. |
 | `fstat` (9) | EBX is the descriptor and ECX points to a writable `XnfFileStat`. Returns zero and reports the descriptor's kind and byte size. |
 | `seek` (10) | EBX is the descriptor, ECX is a signed offset, and EDX selects start (0), current position (1), or end (2). Returns the new signed 32-bit position. |
+| `readvol` (13) | EBX is the zero-based index and ECX points to a writable `XnfVolumeEntry`. Returns 1 for a lowercase, NUL-terminated drive name and 0 at end. |
 
 Use `close` for both types of descriptor. Directory entries contain a
 null-terminated lowercase short name in a 13-byte array and a one-byte
@@ -50,11 +53,24 @@ full. Read and close report `-9` for invalid descriptors. Write also reports
 descriptor. [Console descriptor I/O](IO.md#standard-descriptors) uses the same
 table and retains its terminal behavior.
 
+## System volume
+
+`sys:/` lists the `clock` directory, which contains two read-only files.
+`sys:/clock/rtc` returns the validated CMOS calendar as `YYYY-MM-DD HH:MM:SS UTC`.
+`sys:/clock/usec` returns the maintained UTC clock as decimal microseconds
+since 1970. Each successful open captures one newline-terminated snapshot.
+Short reads and seeks use that snapshot. Opening the file again takes a
+fresh sample. An unavailable clock returns `-5`. See [I/O](IO.md#real-time-clock).
+
+From the shell, use `lsvol` to list mounted drives, `cd sys:` to switch to
+the system root, and `cd clock` to explore its files. `cat sys:/clock/rtc`
+works from any current drive. `cd boot:` returns to the boot volume.
+
 ## FAT32 scope
 
 The reader supports regular files, subdirectory traversal, and case-insensitive
 ASCII 8.3 components. It checks the active FAT, cluster ranges, and chain
-lengths, and reads only up to the file size. Absolute paths use backslashes.
+lengths, and reads only up to the file size.
 Long file names and writes are future work. The shell resolves relative
 paths against its own current directory before invoking the kernel.
 
