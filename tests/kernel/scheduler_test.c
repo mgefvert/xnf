@@ -9,6 +9,7 @@
 #include "pmm.h"
 #include "process.h"
 #include "kheap.h"
+#include "kernel_test.h"
 
 volatile uint32_t scheduler_test_stage;
 volatile uint32_t scheduler_test_error;
@@ -166,17 +167,17 @@ void scheduler_test_failure(void)
         if (!pmm_free_page(retained[i]))
             scheduler_test_error = 24;
     }
-    if (pmm_free_pages() != 7u || start_process(&builtin_hello_image) ||
+    if (pmm_free_pages() != 7u || start_process(&hello_test_image) ||
         pmm_free_pages() != 7u || vmm_free_page_count() != virtual_before - 9u ||
         kheap_live_allocations() != 1u)
         scheduler_test_error = 25;
-    if (!pmm_free_page(retained[8]) || start_process(&builtin_hello_image) ||
+    if (!pmm_free_page(retained[8]) || start_process(&hello_test_image) ||
         pmm_free_pages() != 8u || vmm_free_page_count() != virtual_before - 9u ||
         kheap_live_allocations() != 1u)
         scheduler_test_error = 26;
     kfree(heap_pressure);
     if (kheap_live_allocations() != 0 || kheap_allocated_pages() != 0 ||
-        pmm_free_pages() != 9u || !start_process(&builtin_hello_image) ||
+        pmm_free_pages() != 9u || !start_process(&hello_test_image) ||
         pmm_free_pages() != 0 || vmm_free_page_count() != virtual_before - 17u ||
         kheap_live_allocations() != 1u + FILE_STANDARD_COUNT)
         scheduler_test_error = 27;
@@ -282,7 +283,7 @@ static void user_test_empty_worker(void) { }
 
 void scheduler_test_user(void)
 {
-    uint32_t address = builtin_hello_image.text_address;
+    uint32_t address = hello_test_image.text_address;
     const ProcessImage image = {
         .entry = address,
         .text_address = address,
@@ -328,7 +329,7 @@ void scheduler_test_syscalls(void)
                              user_instruction_fault_end};
     uint32_t physical = pmm_free_pages();
     uint32_t virtual_pages = vmm_free_page_count();
-    ProcessImage write_exit = builtin_hello_image;
+    ProcessImage write_exit = hello_test_image;
     write_exit.text_bytes = user_write_exit_start;
     write_exit.text_size = (uint32_t)user_write_exit_end - (uint32_t)user_write_exit_start;
     __asm__ volatile ("sti" : : : "memory");
@@ -354,7 +355,7 @@ void scheduler_test_syscalls(void)
     /* Leave room on VGA for the lifecycle messages and both fault reports. */
     clear_screen();
     for (uint32_t i = 0; i < 3 && !scheduler_test_error; ++i) {
-        ProcessImage image = builtin_hello_image;
+        ProcessImage image = hello_test_image;
         image.text_bytes = starts[i];
         image.text_size = (uint32_t)ends[i] - (uint32_t)starts[i];
         if (!start_process(&image) || !process_cleanup_done(physical, virtual_pages))

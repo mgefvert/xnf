@@ -7,8 +7,12 @@
 #define XNF_KERNEL_TEST_H
 
 #include "types.h"
+#include "process_image.h"
 
 /* Present only in builds configured with -DXNF_BUILD_TESTS=ON. */
+extern const ProcessImage hello_test_image;
+void display_e820_map(void);
+void memblock_dump(void);
 void pmm_self_test(void);
 void vmm_self_test(void);
 void kheap_self_test(void);

@@ -36,24 +36,6 @@ void timer_handler(void)
 #endif
 }
 
-static void start_terminal(void)
-{
-    __asm__ volatile ("sti" : : : "memory");
-    if (!scheduler_start(0, 0)) kernel_panic("Scheduler", "startup failed");
-    if (!terminal_start()) kernel_panic("Terminal", "worker startup failed");
-}
-
-#ifdef XNF_BUILD_TESTS
-/* Test guests may redirect here after initialization without changing their
-   default allocator fixtures. */
-void kernel_demo_start(void)
-{
-    start_terminal();
-    if (!start_process(&builtin_hello_image)) kernel_panic("Process", "hello startup failed");
-    scheduler_finish_bootstrap();
-}
-#endif
-
 void kernel_main(void)
 {
 #ifdef XNF_BUILD_TESTS
@@ -62,9 +44,13 @@ void kernel_main(void)
 #endif
 
     clear_screen();
+#ifdef XNF_BUILD_TESTS
     display_e820_map();
+#endif
     memblock_init();
+#ifdef XNF_BUILD_TESTS
     memblock_dump();
+#endif
 
     /* Build translations while direct physical access is still possible,
        activate them, then transfer physical ownership from memblock to PMM.
@@ -102,7 +88,9 @@ void kernel_main(void)
         interrupts_enable_and_halt();
     }
 #else
-    start_terminal();
+    __asm__ volatile ("sti" : : : "memory");
+    if (!scheduler_start(0, 0)) kernel_panic("Scheduler", "startup failed");
+    if (!terminal_start()) kernel_panic("Terminal", "worker startup failed");
     if (!start_process_from_path(STRING_VIEW_LITERAL("boot:\\cmd.x")))
         kernel_panic("Process", "cmd.x startup failed");
     scheduler_finish_bootstrap();

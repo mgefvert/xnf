@@ -17,7 +17,7 @@
 #define STACK_BYTES (STACK_PAGES * PAGE_SIZE)
 #define INTERRUPT_FLAG 0x200u
 #define INITIAL_EFLAGS 0x2u
-/* GDT selectors from asm/kernel.asm, with RPL 3 for the user pair. */
+/* GDT selectors from kernel/boot/kernel.asm, with RPL 3 for the user pair. */
 #define KERNEL_CODE 0x08u
 #define KERNEL_DATA 0x10u
 #define USER_CODE 0x1Bu

@@ -1,8 +1,8 @@
 # XNF interrupts and diagnostics
 
-[asm/interrupts.asm](../asm/interrupts.asm) handles processor entry/exit, IDT/PIC/PIT
-setup, timer and keyboard IRQs, and the yield and syscall gates. [src/interrupts.c](../src/interrupts.c)
-interprets exception frames; [src/kernel.c](../src/kernel.c) owns timer bookkeeping and idle
+[kernel/arch/i386/interrupts.asm](../kernel/arch/i386/interrupts.asm) handles processor entry/exit, IDT/PIC/PIT
+setup, timer and keyboard IRQs, and the yield and syscall gates. [kernel/arch/i386/interrupts.c](../kernel/arch/i386/interrupts.c)
+interprets exception frames; [kernel/src/core/kernel.c](../kernel/src/core/kernel.c) owns timer bookkeeping and idle
 policy. See [boot](BOOT.md) for the flat ring-0 segment assumptions.
 
 ## IDT and PIC
@@ -47,7 +47,7 @@ lowest address handed to C:
 
 PUSHAD's saved ESP records the kernel stack position at the register save.
 The CPU appends the user ESP and SS after EFLAGS only on a privilege change.
-The shared [frame definitions](../inc/interrupt_frame.h) and the assembly
+The shared [frame definitions](../kernel/include/interrupt_frame.h) and the assembly
 push order must change together.
 
 The handler currently never returns. The common assembly epilogue nevertheless

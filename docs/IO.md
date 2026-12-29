@@ -1,12 +1,12 @@
 # XNF console and hardware I/O
 
-[src/conio.c](../src/conio.c) provides VGA output, and
-[src/keyboard.c](../src/keyboard.c) provides PS/2 keyboard input.
-[src/terminal.c](../src/terminal.c) connects them to user console descriptors.
+[kernel/src/drivers/conio.c](../kernel/src/drivers/conio.c) provides VGA output, and
+[kernel/src/drivers/keyboard.c](../kernel/src/drivers/keyboard.c) provides PS/2 keyboard input.
+[kernel/src/io/terminal.c](../kernel/src/io/terminal.c) connects them to user console descriptors.
 
 ## Real-time clock
 
-[src/rtc.c](../src/rtc.c) reads the CMOS clock through ports `0x70` and
+[kernel/src/drivers/rtc.c](../kernel/src/drivers/rtc.c) reads the CMOS clock through ports `0x70` and
 `0x71`. It takes two matching samples outside the RTC update window,
 decodes binary or BCD fields and 12- or 24-hour time, and validates the
 Gregorian date. When the century byte is unavailable, two-digit years

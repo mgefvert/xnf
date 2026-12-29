@@ -359,6 +359,7 @@ const MemblockRegion *memblock_region(uint32_t index)
     return index < region_count ? &regions[index] : 0;
 }
 
+#ifdef XNF_BUILD_TESTS
 static const char *memblock_type_name(MemblockType type)
 {
     switch (type) {
@@ -406,3 +407,4 @@ void display_e820_map(void)
                 entry->attributes);
     }
 }
+#endif

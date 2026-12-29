@@ -7,7 +7,7 @@
 
 #include "types.h"
 
-/* Matches SAVE_CONTEXT in asm/interrupts.asm. */
+/* Matches SAVE_CONTEXT in kernel/arch/i386/interrupts.asm. */
 typedef struct SavedRegisters {
     uint32_t ds, es, fs, gs;
     uint32_t edi, esi, ebp, saved_esp, ebx, edx, ecx, eax;

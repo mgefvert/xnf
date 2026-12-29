@@ -39,7 +39,7 @@ def make_large_image():
                     f'-DKERNEL_INCLUDE={sector_include}', f'-DNASM_EXECUTABLE={nasm}',
                     '-P', str(source / 'cmake/PrepareKernel.cmake')],
                    cwd=fixture_dir, check=True)
-    subprocess.run([nasm, '-f', 'bin', '-o', str(boot), str(source / 'asm/boot.asm')],
+    subprocess.run([nasm, '-f', 'bin', '-o', str(boot), str(source / 'kernel/boot/boot.asm')],
                    cwd=fixture_dir, check=True)
     subprocess.run([cmake, f'-DBOOT_BIN={boot}', f'-DKERNEL_PADDED={padded}', f'-DDISK_IMAGE={image}',
                     '-P', str(source / 'cmake/CreateDiskImage.cmake')],
@@ -133,6 +133,9 @@ def run_case(name, ram=128, cpu=None, fixture=None, reject=False, legacy=False,
         else:
             assert 'VMM ready:' in screen and 'Kernel started.' in screen, screen
             assert not any(word in screen for word in ('panic', 'failed', 'Exception')), screen
+            if environment.cache.get('XNF_BUILD_TESTS') != 'ON':
+                for diagnostic in ('E820 memory map:', 'XNF physical memory map:', 'Identity mapped physical range:'):
+                    assert diagnostic not in screen, screen
             assert 'CR0=80010011' in registers and 'CR4=00000000' in registers
             if legacy:
                 assert guest.value('_e820_map') == 0  # First BIOS range starts at physical zero.
@@ -157,6 +160,9 @@ if __name__ == '__main__':
     environment = configure(__doc__, require_tests=False)
     build, symbols = environment.build, environment.symbols
     assert environment.gdb.exists(), 'Pass --gdb PATH for bootstrap safety tests'
+    test_build = environment.cache.get('XNF_BUILD_TESTS') == 'ON'
+    for symbol in ('_hello_test_image', '_display_e820_map', '_memblock_dump'):
+        assert (symbol in symbols) == test_build, symbol
     run_case('boot-128m')
     run_case('boot-512m', ram=512)
     large_image, expected_kernel = make_large_image()

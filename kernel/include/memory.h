@@ -26,7 +26,6 @@ typedef struct {
     MemblockType type;
 } MemblockRegion;
 
-void display_e820_map(void);
 void memblock_init(void);
 /* Before paging/PMM only: reserve aligned bytes, return a physical base or 0.
    Allocation is permanent and does not initialize its memory contents. */
@@ -37,6 +36,5 @@ void memblock_retire(void);
 uint32_t memblock_region_count(void);
 /* Borrow a read-only region pointer; callers must not alter ownership metadata. */
 const MemblockRegion *memblock_region(uint32_t index);
-void memblock_dump(void);
 
 #endif

@@ -1,7 +1,7 @@
 # XNF kernel heap
 
-[src/kheap.c](../src/kheap.c) provides `kmalloc`, `kcalloc`, and `kfree` through
-[inc/kheap.h](../inc/kheap.h). It divides VMM allocations into byte-sized objects.
+[kernel/src/mem/kheap.c](../kernel/src/mem/kheap.c) provides `kmalloc`, `kcalloc`, and `kfree` through
+[kernel/include/kheap.h](../kernel/include/kheap.h). It divides VMM allocations into byte-sized objects.
 The heap owns those page allocations; callers own only their returned payloads.
 Read [MEMORY.md](MEMORY.md) for the underlying PMM/VMM contracts
 and [BUILD.md](BUILD.md#heap-checks) for the test suite.

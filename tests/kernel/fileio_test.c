@@ -1,5 +1,6 @@
 /* Mount the production payload, run the file probe, then verify ownership. */
 #include "kheap.h"
+#include "kernel_test.h"
 #include "mm.h"
 #include "panic.h"
 #include "pmm.h"
@@ -77,7 +78,7 @@ void fileio_test_start(void)
         kernel_panic("File I/O test", "mount or duplicate detection failed");
 
     uint32_t mounted = kheap_live_allocations();
-    ProcessImage image = builtin_hello_image;
+    ProcessImage image = hello_test_image;
     image.text_bytes = user_fileio_start;
     image.text_size = (uint32_t)user_fileio_end - (uint32_t)user_fileio_start;
     if (!start_process(&image))

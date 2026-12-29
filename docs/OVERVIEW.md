@@ -61,16 +61,16 @@ The technical guides explain current behavior and limitations for any reader.
 
 ## Initialization order
 
-1. The BIOS executes [asm/boot.asm](../asm/boot.asm) at physical `0x7C00`.
+1. The BIOS executes [kernel/boot/boot.asm](../kernel/boot/boot.asm) at physical `0x7C00`.
    The sector loads the kernel from the next disk sector to `0x10000` and
    far-jumps to `1000:0000`.
-2. [asm/kernel.asm](../asm/kernel.asm) uses a temporary stack in the loaded image,
+2. [kernel/boot/kernel.asm](../kernel/boot/kernel.asm) uses a temporary stack in the loaded image,
    checks the i686 CPU baseline, collects the BIOS E820 map, enables A20,
    installs a flat GDT, and enters 32-bit protected mode with IRQs disabled.
-3. [src/boot_memory.c](../src/boot_memory.c) validates the entire kernel extent
+3. [kernel/boot/boot_memory.c](../kernel/boot/boot_memory.c) validates the entire kernel extent
    before assembly uses the final stack or clears `.bss`.
 4. Assembly installs the exception/timer infrastructure and calls
-   [kernel_main](../src/kernel.c).
+   [kernel_main](../kernel/src/core/kernel.c).
 5. C initializes the console and normalized memblock map, prepares and enables
    paging, initializes PMM, and permanently retires bootstrap allocation.
    A test build additionally runs the PMM ownership self-test.
@@ -91,31 +91,32 @@ when the infrastructure and allocators are ready.
 
 | Sources | Responsibility |
 | --- | --- |
-| `asm/boot.asm`, `asm/kernel.asm` | BIOS loading and processor startup |
-| `src/boot_memory.c`, `src/memory.c` | Early RAM validation and byte-granularity firmware map |
-| `src/pmm.c` | Physical frame ownership, independent of virtual addresses |
-| `src/paging.c`, `asm/paging.asm` | Page-table mechanics and hardware activation |
-| `src/vmm.c` | Virtual range ownership and mappings backed by PMM frames |
-| `src/kheap.c` | Byte-sized object allocations inside VMM-backed extents |
-| `src/helpers.c` | Managed strings, byte helpers, and borrowed-pointer containers |
-| `src/object.c` | Typed object lifetime and named-object registry |
-| `src/conio.c` | Text output, formatting, and cursor/color state |
-| `src/keyboard.c` | PS/2 IRQ input, scancode buffering, and blocking reads |
-| `src/terminal.c` | Console line editing, echo, and completed-line reads |
-| `src/file.c` | Object-backed open files and descriptor tables |
-| `src/fileio/` | Named volumes, embedded RAM disk, read-only FAT32, and executable loading |
-| `asm/interrupts.asm`, `src/interrupts.c` | Hardware entry/exit and exception diagnostics |
-| `asm/threads.asm`, `src/scheduler.c` | Kernel thread entry, scheduling, and stack lifetime |
-| `user/hello.asm`, `asm/builtin_program.asm` | Separately linked user program embedded in the kernel image |
-| `user/cmd.c`, `user/cmd_start.asm` | Freestanding command shell packed into the boot volume |
-| `src/address_space.c` | Private user address-space construction and teardown |
-| `src/process.c` | Process object ownership of address spaces and descriptor tables |
-| `src/kernel.c` | Initialization order, timer bookkeeping, and user program launch |
-| `src/panic.c` | Fatal errors after the normal console becomes available |
+| `kernel/boot/boot.asm`, `kernel/boot/kernel.asm` | BIOS loading and processor startup |
+| `kernel/boot/boot_memory.c`, `kernel/src/mem/memory.c` | Early RAM validation and byte-granularity firmware map |
+| `kernel/src/mem/pmm.c` | Physical frame ownership, independent of virtual addresses |
+| `kernel/src/mem/paging.c`, `kernel/arch/i386/paging.asm` | Page-table mechanics and hardware activation |
+| `kernel/src/mem/vmm.c` | Virtual range ownership and mappings backed by PMM frames |
+| `kernel/src/mem/kheap.c` | Byte-sized object allocations inside VMM-backed extents |
+| `kernel/src/core/helpers.c` | Managed strings, byte helpers, and borrowed-pointer containers |
+| `kernel/src/core/object.c` | Typed object lifetime and named-object registry |
+| `kernel/src/drivers/` | VGA, PS/2 keyboard, CMOS RTC, and RAM block device |
+| `kernel/src/io/terminal.c` | Console line editing, echo, and completed-line reads |
+| `kernel/src/io/file.c` | Object-backed open files and descriptor tables |
+| `kernel/src/io/volume.c`, `kernel/src/io/fat32.c` | Named volumes and the read-only FAT32 backend |
+| `kernel/arch/i386/interrupts.asm`, `kernel/arch/i386/interrupts.c` | Hardware entry/exit and exception diagnostics |
+| `kernel/arch/i386/threads.asm`, `kernel/src/proc/scheduler.c` | Kernel thread entry, scheduling, and stack lifetime |
+| `user/hello/hello.asm`, `tests/kernel/hello_image.asm` | Ring-3 hello fixture embedded in test kernels |
+| `user/cmd/`, `user/saytime/` | Programs packaged on the boot volume |
+| `user/runtime/`, `user/newlib/` | Common process startup, XNF libc hooks, and Newlib probe |
+| `kernel/src/mem/address_space.c` | Private user address-space construction and teardown |
+| `kernel/src/proc/process.c` | Process object ownership of address spaces and descriptor tables |
+| `kernel/src/proc/executable.c`, `kernel/src/proc/syscall.c` | PE32 executable loading and user syscall dispatch |
+| `kernel/src/core/kernel.c` | Initialization order, timer bookkeeping, and user program launch |
+| `kernel/src/core/panic.c` | Fatal errors after the normal console becomes available |
 
-Public C interfaces live in `inc/`. `paging_internal.h` is deliberately an
-implementation interface: installing a translation does not establish
-ownership of either the virtual slot or the physical frame.
+Kernel headers live in `kernel/include/`. Shared syscall and type declarations
+live in `include/`. `kernel/include/paging_internal.h` defines translation
+operations. Virtual-slot and physical-frame ownership belong to the allocators.
 
 ## Current scope
 

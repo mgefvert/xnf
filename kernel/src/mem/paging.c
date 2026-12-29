@@ -133,10 +133,12 @@ void paging_prepare(void)
     }
 
     verify_tables(directory);
+#ifdef XNF_BUILD_TESTS
     kprintf("Paging directory: %x  page tables: %d\n",
             paging_directory_physical, KERNEL_TABLES);
     kprintf("Identity mapped physical range: [0x00001000, %X)\n",
             (uint64_t)paging_identity_end);
+#endif
 }
 
 void paging_enable(void)

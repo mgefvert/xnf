@@ -140,7 +140,7 @@ def run_case(environment, mode, ram):
             assert tuple(guest.value(counter) for counter in page_counters) == free_before
         kernel_cr3 = guest.value('_paging_directory_physical')
         if mode == 'user':
-            entry = guest.value('_builtin_hello_image')
+            entry = guest.value('_hello_test_image')
             size = symbols['_user_preempt_end'] - symbols['_user_preempt_start']
             before = guest.value('_scheduler_test_counts')
             guest.qmp('cont')

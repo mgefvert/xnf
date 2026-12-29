@@ -28,7 +28,7 @@ def run_case(environment, ram, input_before=False):
         ownership_counters = ('_free_pages', '_free_virtual_pages', '_heap_pages', '_heap_allocations')
         free_before = tuple(guest.value(counter) for counter in ownership_counters)
         # Wait for idle so the abandoned stack holds no IRQ awaiting its EOI.
-        entry = '_terminal_test_start' if input_before else '_kernel_demo_start'
+        entry = '_terminal_test_start' if input_before else '_hello_test_start'
         gdb_run(environment, guest, port, 'start', [
             f'hbreak *{symbols["_interrupts_enable_and_halt"]:#x}',
             'continue', 'delete breakpoints',

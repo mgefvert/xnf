@@ -1,7 +1,7 @@
 # Strings and containers
 
-[inc/helpers.h](../inc/helpers.h) declares the freestanding helpers implemented in
-[src/helpers.c](../src/helpers.c). They need no hosted C library. Allocating
+[kernel/include/helpers.h](../kernel/include/helpers.h) declares the freestanding helpers implemented in
+[kernel/src/core/helpers.c](../kernel/src/core/helpers.c). They need no hosted C library. Allocating
 operations use `kmalloc` and `kfree`; the heap must already be initialized.
 They use the heap's one-CPU, normal-context contract: do not call allocating
 operations from IRQ or exception handlers. The heap protects its own metadata,

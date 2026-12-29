@@ -4,12 +4,12 @@ Memory management has four ownership layers:
 
 | Layer | Responsibility | Result |
 | --- | --- | --- |
-| Memblock (`src/memory.c`) | Normalize firmware ranges and reserve bootstrap memory | Physical byte ranges |
-| PMM (`src/pmm.c`) | Allocate/free individual available frames | Physical addresses |
-| VMM (`src/vmm.c`) | Own virtual ranges and map PMM frames into them | Usable kernel pointers |
-| Heap (`src/kheap.c`) | Divide VMM extents into aligned byte-sized objects | Object payload pointers |
+| Memblock (`kernel/src/mem/memory.c`) | Normalize firmware ranges and reserve bootstrap memory | Physical byte ranges |
+| PMM (`kernel/src/mem/pmm.c`) | Allocate/free individual available frames | Physical addresses |
+| VMM (`kernel/src/mem/vmm.c`) | Own virtual ranges and map PMM frames into them | Usable kernel pointers |
+| Heap (`kernel/src/mem/kheap.c`) | Divide VMM extents into aligned byte-sized objects | Object payload pointers |
 
-`src/paging.c` supplies translation mechanics to VMM, without owning frames.
+`kernel/src/mem/paging.c` supplies translation mechanics to VMM, without owning frames.
 See [HEAP.md](HEAP.md) for byte-granularity allocation. Start with the
 [overview](OVERVIEW.md); build/test commands are in
 [BUILD.md](BUILD.md).
@@ -33,7 +33,7 @@ entry sequence and early failure path.
 ## Building the map
 
 `memblock_init()` imports the BIOS E820 entries already collected by
-`asm/kernel.asm`. Type 1 becomes `AVAILABLE`, type 3 becomes
+`kernel/boot/kernel.asm`. Type 1 becomes `AVAILABLE`, type 3 becomes
 `ACPI_RECLAIMABLE`, type 4 becomes `ACPI_NVS`, and all other reported
 types become `RESERVED`. Gaps between reported ranges become `UNAVAILABLE`;
 addresses beyond the final reported range are also unavailable to the
@@ -54,7 +54,7 @@ or unknown memory stops boot.
 
 ## API
 
-The declarations are in `inc/memory.h`:
+The declarations are in `kernel/include/memory.h`:
 
 - `void memblock_init(void)` builds the map once after `.bss` has been
   cleared and the console is usable.
@@ -67,8 +67,9 @@ The declarations are in `inc/memory.h`:
   `const MemblockRegion *memblock_region(uint32_t index)` expose the current
   sorted map for inspection. An out-of-range index returns a null pointer.
   Do not modify the returned region.
-- `void memblock_dump(void)` prints the current map with exclusive end
-  addresses. `display_e820_map()` prints collected, legacy-normalized entries.
+- Test builds print collected, legacy-normalized E820 entries and the
+  memblock map with exclusive end addresses. Normal boot prints allocator
+  and paging summaries.
 
 Allocations are limited to `[4096, 0x100000000)`, since the current
 32-bit flat kernel cannot directly address physical memory at or above 4 GiB.
@@ -99,7 +100,7 @@ existing reservations. PMM free validation continues to consult this map.
 
 ## Physical page ownership
 
-`inc/pmm.h` provides allocation/freeing of individual 4 KiB physical frames.
+`kernel/include/pmm.h` provides allocation/freeing of individual 4 KiB physical frames.
 Only complete pages of normalized available RAM below 4 GiB are managed.
 Kernel, bootstrap, page-zero, and firmware reservations remain unavailable.
 The 128 KiB PMM bitmap is part of the kernel's reserved `.bss`.
@@ -163,7 +164,7 @@ They must not be used to bypass VMM ownership or modify live VMM allocations.
 
 ## Virtual page allocator
 
-`inc/vmm.h` exposes:
+`kernel/include/vmm.h` exposes:
 
 - `vmm_init()`: initialize once after paging activation and PMM handover.
   Invalid initialization order or repeated initialization panics.
@@ -202,8 +203,8 @@ remain future work.
 
 ## Private user address spaces
 
-`address_space_create()` takes a kernel-resident [ProcessImage](../inc/process_image.h)
-and an empty, caller-owned [ProcessAddressSpace](../inc/address_space.h). It creates
+`address_space_create()` takes a kernel-resident [ProcessImage](../kernel/include/process_image.h)
+and an empty, caller-owned [ProcessAddressSpace](../kernel/include/address_space.h). It creates
 an inactive page directory whose first 64 entries reference the shared,
 supervisor-only kernel tables. Kernel mappings added through VMM are visible in
 every such directory because those entries reference the same tables.

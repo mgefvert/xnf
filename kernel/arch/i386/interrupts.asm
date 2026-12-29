@@ -35,7 +35,7 @@ global _interrupts_unmask_keyboard
 
 section .text
 
-; Match SavedRegisters in inc/interrupt_frame.h. Push zero-extended selectors
+; Match SavedRegisters in kernel/include/interrupt_frame.h. Push zero-extended selectors
 ; since PUSH of a segment can leave the upper half of the stack word untouched.
 %macro SAVE_CONTEXT 0
     pushad

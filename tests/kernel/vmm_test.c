@@ -285,7 +285,7 @@ static void check_user_tables(const ProcessAddressSpace *space)
 void address_space_test_entry(void)
 {
     extern void interrupts_enable_and_halt(void);
-    const ProcessImage *image = &builtin_hello_image;
+    const ProcessImage *image = &hello_test_image;
     ProcessAddressSpace a = {0}, b = {0};
     const uint32_t physical = pmm_free_pages();
     const uint32_t virtual_pages = vmm_free_page_count();
@@ -365,9 +365,9 @@ void address_space_test_entry(void)
 static void address_space_fault(bool text)
 {
     ProcessAddressSpace space = {0};
-    require(address_space_create(&space, &builtin_hello_image), "fault process allocation");
+    require(address_space_create(&space, &hello_test_image), "fault process allocation");
     (void)irq_save();
-    vmm_test_fault_address = text ? builtin_hello_image.text_address : space.stack_top - 2u * PAGE_SIZE;
+    vmm_test_fault_address = text ? hello_test_image.text_address : space.stack_top - 2u * PAGE_SIZE;
     use_directory(space.directory_physical);
     *(volatile uint8_t *)vmm_test_fault_address = 1;
     require(false, "process protection write succeeded");

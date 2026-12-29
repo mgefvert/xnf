@@ -36,6 +36,4 @@ static inline ProcessSegment process_text_segment(const ProcessImage *image)
                             image->text_size, image->text_size, false};
 }
 
-extern const ProcessImage builtin_hello_image;
-
 #endif

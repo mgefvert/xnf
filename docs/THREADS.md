@@ -10,7 +10,7 @@ creation.
 
 ## Startup and lifetime
 
-`scheduler_start(first, second)` in [inc/scheduler.h](../inc/scheduler.h) starts
+`scheduler_start(first, second)` in [kernel/include/scheduler.h](../kernel/include/scheduler.h) starts
 with the calling bootstrap context and optionally a pair of workers. Normal
 boot passes two null entries and launches the user process separately. The
 call requires initialized VMM and normal single-CPU context. With two valid
@@ -26,7 +26,7 @@ false for a null entry, inactive scheduler, full worker table, or stack allocati
 failure. Kernel workers created by either API inherit the caller's IF. With
 IRQs enabled, a worker can run before the creation call returns.
 
-`start_process(image)` in [inc/process.h](../inc/process.h) takes a
+`start_process(image)` in [kernel/include/process.h](../kernel/include/process.h) takes a
 kernel-resident image after scheduler startup. A typed `Process` object owns
 the private address space and [descriptor table](IO.md#standard-descriptors).
 Its single user thread holds one reference and owns a worker slot and 16 KiB

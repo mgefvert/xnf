@@ -20,12 +20,12 @@ add_custom_command(
 
 set(NEWLIB_USER_FLAGS ${KERNEL_C_FLAGS} -Os -D__SINGLE_THREAD__
     -U_WIN32 -U__WIN32 -U__WIN32__ -U__MINGW32__ -U__MINGW64__
-    "-I${NEWLIB_INCLUDE}" -isystem "${NEWLIB_BUILD}/include" "-I${CMAKE_CURRENT_SOURCE_DIR}/inc")
+    "-I${NEWLIB_INCLUDE}" -isystem "${NEWLIB_BUILD}/include" "-I${CMAKE_CURRENT_SOURCE_DIR}/include")
 add_custom_command(
     OUTPUT "${NEWLIB_HOOKS_OBJECT}"
     COMMAND "${KERNEL_C_COMPILER}" ${NEWLIB_USER_FLAGS}
         -c "${CMAKE_CURRENT_SOURCE_DIR}/user/newlib/hooks.c" -o "${NEWLIB_HOOKS_OBJECT}"
-    DEPENDS user/newlib/hooks.c inc/xnf_abi.h inc/types.h ${NEWLIB_CONFIG_HEADERS} "${NEWLIB_LIBRARY}"
+    DEPENDS user/newlib/hooks.c include/xnf_abi.h include/types.h ${NEWLIB_CONFIG_HEADERS} "${NEWLIB_LIBRARY}"
     VERBATIM
 )
 
@@ -40,7 +40,7 @@ function(add_newlib_program output source object_name map_name)
         COMMAND "${KERNEL_LINKER}" ${USER_LINK_OPTIONS} "-Map=${map}"
             -o "${output}" "${USER_START_OBJECT}" "${object}"
             "${NEWLIB_HOOKS_OBJECT}" "${NEWLIB_LIBRARY}" ${ARGN}
-        DEPENDS "${source}" user/program.ld ${NEWLIB_CONFIG_HEADERS}
+        DEPENDS "${source}" user/runtime/program.ld ${NEWLIB_CONFIG_HEADERS}
             "${USER_START_OBJECT}" "${NEWLIB_HOOKS_OBJECT}" "${NEWLIB_LIBRARY}" ${ARGN}
         VERBATIM
     )
@@ -55,5 +55,5 @@ add_custom_command(
     VERBATIM
 )
 
-add_newlib_program("${USER_NEWLIB_PROBE}" user/newlib_probe.c probe newlib)
-add_newlib_program("${USER_SAYTIME}" user/saytime.c saytime saytime "${NEWLIB_DIVISION_OBJECT}")
+add_newlib_program("${USER_NEWLIB_PROBE}" user/newlib/probe.c probe newlib)
+add_newlib_program("${USER_SAYTIME}" user/saytime/saytime.c saytime saytime "${NEWLIB_DIVISION_OBJECT}")

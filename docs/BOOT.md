@@ -1,8 +1,8 @@
 # XNF boot and processor setup
 
-This guide follows [asm/boot.asm](../asm/boot.asm),
-[asm/kernel.asm](../asm/kernel.asm), [src/boot_memory.c](../src/boot_memory.c), and
-[kernel.ld](../kernel.ld). See the [overview](OVERVIEW.md) for the whole
+This guide follows [kernel/boot/boot.asm](../kernel/boot/boot.asm),
+[kernel/boot/kernel.asm](../kernel/boot/kernel.asm), [kernel/boot/boot_memory.c](../kernel/boot/boot_memory.c), and
+[kernel/boot/kernel.ld](../kernel/boot/kernel.ld). See the [overview](OVERVIEW.md) for the whole
 kernel and [build guide](BUILD.md) for how the flat image is produced.
 
 ## BIOS loader
@@ -53,7 +53,7 @@ use a truncated map.
 The stored layout is 24 bytes per record: 64-bit base, 64-bit length, 32-bit
 type, and 32-bit attributes. Legacy 20-byte responses are normalized to
 attributes `1`, meaning enabled. An extended record whose attribute bit 0
-is clear stays disabled. The shared C layout is in [inc/e820.h](../inc/e820.h).
+is clear stays disabled. The shared C layout is in [kernel/include/e820.h](../kernel/include/e820.h).
 Record order is retained; normalization into non-overlapping regions happens
 later in [memory management](MEMORY.md).
 

@@ -37,10 +37,12 @@ the real objects. Both use the same flags. Among those flags:
 | `-fno-asynchronous-unwind-tables -fno-unwind-tables` | No stack-unwinding runtime exists |
 | `-Wall -Wextra -Werror` | Treat compiler diagnostics as build failures |
 
-The real link passes the kernel assembly object, the built-in program object,
-and selected kernel C objects. Test images also link the ring-3 probes from
+The real link passes the kernel assembly object, the boot volume object,
+and selected kernel C objects. Test images also link the hello fixture and ring-3 probes from
 `tests/kernel/user_preempt.asm` and `tests/kernel/user_syscalls.asm`.
-Adding a file under `src/`, `src/fileio/`, or `inc/` regenerates CMake's source/header lists.
+Register new kernel C sources in `KERNEL_C_SOURCES` in `CMakeLists.txt`.
+The list fixes link order, and generated objects mirror the source tree under
+`objects/`. CMake discovers headers under `kernel/include/` and `include/`.
 Optional C tests live under `tests/kernel/` and are included only when
 `XNF_BUILD_TESTS=ON`. Those test sources use `-Os` to leave room in the
 conventional-memory footprint. Kernel sources retain the normal flags. The CLion
@@ -49,11 +51,11 @@ allocator headers.
 
 ## Image pipeline
 
-1. Assemble `asm/kernel.asm` with NASM `-f win32`. It includes `paging.asm`
-   `interrupts.asm`, and `threads.asm` after switching to `BITS 32`; all must remain
-   explicit custom-command dependencies.
+1. Assemble `kernel/boot/kernel.asm` with NASM `-f win32`. It includes
+   `paging.asm`, `interrupts.asm`, and `threads.asm` from `kernel/arch/i386/`
+   after switching to `BITS 32`. All three are explicit build dependencies.
 2. Compile the freestanding C files, build the user image described below, and
-   link with `kernel.ld`. The `.boot` section comes first and keeps the real-mode
+   link with `kernel/boot/kernel.ld`. The `.boot` section comes first and keeps the real-mode
    entry and temporary stack in the initial 64 KiB segment.
 3. MinGW's PE-oriented linker produces an intermediate `kernel_linked.exe`
    whose section addresses match physical placement. It is a symbol source
@@ -66,7 +68,7 @@ allocator headers.
    checks that the padded load fits below `0xA0000`, and produces
    `kernel.padded.bin` and `kernel_sectors.inc`. NASM generates any required
    zero padding.
-6. Assemble `asm/boot.asm` with the generated include. The loader uses the total
+6. Assemble `kernel/boot/boot.asm` with the generated include. The loader uses the total
    sector count to issue successive BIOS reads of up to 64 sectors.
 7. `cmake/CreateDiskImage.cmake` checks sizes and concatenates the 512-byte
    boot sector and padded kernel into `xnf.img`: boot is LBA 0, kernel LBA 1.
@@ -79,20 +81,21 @@ belong in the build directory. The source tree holds source and build scripts.
 The build runs `cmake/build_boot_volume.py` on [disks/boot](../disks/boot)
 to generate `boot_volume.bin` in the build directory. NASM embeds its sparse
 sectors in the kernel's read-only data. Editing, adding, or removing files
-rebuilds the payload. The build also links [user/cmd.c](../user/cmd.c) and
+rebuilds the payload. The build also links [user/cmd/cmd.c](../user/cmd/cmd.c) and
 its assembly entry point as `cmd.x` with the MinGW PE32 linker, then adds
 that generated executable to the volume root. See [file I/O](FILEIO.md)
 for the loader and shell.
 
-### Built-in user program
+### Test-only hello fixture
 
-NASM assembles [user/hello.asm](../user/hello.asm) separately. The user linker
+NASM assembles [user/hello/hello.asm](../user/hello/hello.asm) separately. The user linker
 script places its entry at `0x10000000`, the start of the reserved user virtual
 range. Objcopy extracts the single read-only segment as `user_hello.bin`.
-[asm/builtin_program.asm](../asm/builtin_program.asm) embeds those bytes in the
-kernel's read-only data. The BIOS brings them into RAM with the kernel image.
+[tests/kernel/hello_image.asm](../tests/kernel/hello_image.asm) embeds those
+bytes in the test kernel's read-only data. Normal builds launch the shell
+from `boot:`.
 
-The [ProcessImage descriptor](../inc/process_image.h) gives the process loader
+The [ProcessImage descriptor](../kernel/include/process_image.h) gives the process loader
 the user entry address, the segment's user address, and its kernel source
 pointer and exact byte count. The address-space loader copies the image to
 private user text pages and supplies a stack. `start_process()` sets up a
@@ -157,6 +160,8 @@ The normal image should report memory initialization and paging success, reach
 or `cd docs`. XNF assumes the BIOS VGA
 text mode; see [I/O](IO.md) and
 [interrupts](INTERRUPTS.md).
+Full E820 and memblock maps and paging layout diagnostics are printed
+by test builds.
 
 ## Validation
 
@@ -188,7 +193,7 @@ python tests/scheduler_qemu.py --build cmake-build-tests
 Shared infrastructure lives in `tests/qemu_test.py`, with no argument parsing
 or process execution at import. C test sources live in `tests/kernel/` and
 are included only with `XNF_BUILD_TESTS=ON`; their declarations live in
-`inc/kernel_test.h`, outside the public allocator interfaces.
+`kernel/include/kernel_test.h`, outside the public allocator interfaces.
 
 Helper tests use the heap harness in disposable guests to exercise strings,
 containers, pressure rollback, and ownership cleanup. See
