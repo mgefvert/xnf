@@ -1,5 +1,6 @@
 /* Start the optional Newlib PE32 probe through the normal file loader. */
 #ifdef XNF_NEWLIB_PROBE
+#include "boot_info.h"
 #include "kheap.h"
 #include "panic.h"
 #include "pmm.h"
@@ -13,6 +14,7 @@ volatile uint32_t newlib_test_done;
 void newlib_test_start(void)
 {
     uint32_t physical = pmm_free_pages();
+    uint32_t module_pages = (boot_module_size + PAGE_SIZE - 1u) / PAGE_SIZE;
     uint32_t virtual_pages = vmm_free_page_count();
     uint32_t objects = kheap_live_allocations();
     __asm__ volatile ("sti" : : : "memory");
@@ -29,7 +31,7 @@ void newlib_test_start(void)
     } while (kheap_live_allocations() != mounted);
 
     if (volume_unmount(STRING_VIEW_LITERAL("boot")) ||
-        kheap_live_allocations() != objects || pmm_free_pages() != physical ||
+        kheap_live_allocations() != objects || pmm_free_pages() != physical + module_pages ||
         vmm_free_page_count() != virtual_pages)
         kernel_panic("Newlib test", "resources leaked");
     newlib_test_done = 1;

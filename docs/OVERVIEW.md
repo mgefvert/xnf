@@ -12,13 +12,11 @@ Use this list when reviewing the **State of the Kernel**. Report which limits
 still apply and which ones have been lifted. Start with descriptor growth
 and larger I/O requests.
 
-- [ ] **Move the kernel out of conventional memory.** Add a second-stage
-  BIOS loader that streams the kernel through a reusable low-memory buffer
-  into E820-validated RAM above 1 MiB. Validate the full kernel extent,
-  including `.bss` and the startup stack. Load the `boot:` FAT32 image as a
-  separate module and hand both memory ranges to the kernel for reservation
-  before allocator startup. Test a kernel larger than conventional memory
-  and a destination that overlaps BIOS-reserved RAM in QEMU.
+- [x] **Move the kernel out of conventional memory.** Stage 2 loads the
+  kernel at 1 MiB and hands off a separate `boot:` module. QEMU checks a
+  kernel larger than the former load window and verifies rejection before
+  writes for reserved or gapped destinations. Usable low loader pages enter
+  the free pool, and unmount returns the module pages after the last close.
   [BIOS loader](BOOT.md#bios-loader) · [Boot checks](BUILD.md#boot-checks)
 - [ ] **Grow the per-process descriptor table.** Today each process has 16
   slots, including stdin, stdout, and stderr. Let the table grow on demand
@@ -51,7 +49,7 @@ and larger I/O requests.
 | [HELPERS.md](HELPERS.md) | Managed strings and borrowed-pointer containers |
 | [OBJECTS.md](OBJECTS.md) | Typed objects, named registry, and reference ownership |
 | [IO.md](IO.md) | VGA cells, hardware cursor, port I/O, formatting API |
-| [FILEIO.md](FILEIO.md) | Drive names, the embedded FAT32 volume, and file descriptors |
+| [FILEIO.md](FILEIO.md) | Drive names, the boot FAT32 volume, and file descriptors |
 | [INTERRUPTS.md](INTERRUPTS.md) | Exceptions, normalized stack frames, PIC, timer, idle loop |
 | [THREADS.md](THREADS.md) | Experimental kernel threads and context switches |
 | [BUILD.md](BUILD.md) | Freestanding toolchain, disk-image pipeline, optional tests and validation |
@@ -62,13 +60,12 @@ The technical guides explain current behavior and limitations for any reader.
 ## Initialization order
 
 1. The BIOS executes [kernel/boot/boot.asm](../kernel/boot/boot.asm) at physical `0x7C00`.
-   The sector loads the kernel from the next disk sector to `0x10000` and
-   far-jumps to `1000:0000`.
-2. [kernel/boot/kernel.asm](../kernel/boot/kernel.asm) uses a temporary stack in the loaded image,
-   checks the i686 CPU baseline, collects the BIOS E820 map, enables A20,
-   installs a flat GDT, and enters 32-bit protected mode with IRQs disabled.
-3. [kernel/boot/boot_memory.c](../kernel/boot/boot_memory.c) validates the entire kernel extent
-   before assembly uses the final stack or clears `.bss`.
+   The sector loads stage 2 and its manifest at physical `0x8000`.
+2. [Stage 2](../kernel/boot/stage2.asm) checks the i686 CPU baseline, collects
+   E820, enables A20, validates both destinations, and streams the kernel
+   and FAT32 module into high RAM. It passes boot info to the 32-bit entry.
+3. [kernel/boot/boot_memory.c](../kernel/boot/boot_memory.c) validates and
+   retains the handoff before assembly switches stacks and clears `.bss`.
 4. Assembly installs the exception/timer infrastructure and calls
    [kernel_main](../kernel/src/core/kernel.c).
 5. C initializes the console and normalized memblock map, prepares and enables
@@ -76,7 +73,7 @@ The technical guides explain current behavior and limitations for any reader.
    A test build additionally runs the PMM ownership self-test.
 6. VMM initializes its virtual arena, then the heap and object manager initialize
    without reserving backing pages. Boot configures the PS/2 keyboard before
-   enabling interrupts. Normal boot mounts the embedded FAT32 volume as
+   enabling interrupts. Normal boot maps and mounts the FAT32 module as
    `boot:` and the synthetic `sys:` volume, starts the scheduler and
    terminal and clock workers, launches the
    `cmd.x` shell from the volume, and retires the bootstrap context. The
@@ -92,7 +89,7 @@ when the infrastructure and allocators are ready.
 
 | Sources | Responsibility |
 | --- | --- |
-| `kernel/boot/boot.asm`, `kernel/boot/kernel.asm` | BIOS loading and processor startup |
+| `kernel/boot/boot.asm`, `kernel/boot/stage2.asm`, `kernel/boot/kernel.asm` | BIOS loading and processor startup |
 | `kernel/boot/boot_memory.c`, `kernel/src/mem/memory.c` | Early RAM validation and byte-granularity firmware map |
 | `kernel/src/mem/pmm.c` | Physical frame ownership, independent of virtual addresses |
 | `kernel/src/mem/paging.c`, `kernel/arch/i386/paging.asm` | Page-table mechanics and hardware activation |
@@ -134,7 +131,7 @@ nothing about where the kernel's physical RAM must come from.
 VMM can return zeroed, virtually contiguous allocations in units of 4 KiB.
 The heap provides 16-byte-aligned `kmalloc`/`kcalloc` objects and `kfree`, returning
 empty extents to VMM. User code can read and write through standard console
-descriptors, read files from the embedded FAT32 volume, and exit through
+descriptors, read files from the boot FAT32 volume, and exit through
 system calls. Runtime I/O to the BIOS boot device remains future work.
 The PIT generates timer IRQs
 at approximately 100 Hz. Kernel section protection, guard pages, demand paging,

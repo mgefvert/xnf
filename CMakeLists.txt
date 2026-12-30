@@ -35,11 +35,13 @@ find_program(KERNEL_OBJCOPY
     REQUIRED
 )
 
+find_program(KERNEL_NM NAMES nm HINTS "${KERNEL_C_COMPILER_DIR}" NO_DEFAULT_PATH REQUIRED)
+
 set(KERNEL_BIN "${CMAKE_BINARY_DIR}/kernel.bin")
 set(KERNEL_ASM_OBJECT "${CMAKE_BINARY_DIR}/kernel_asm.obj")
 set(KERNEL_LINKED_EXE "${CMAKE_BINARY_DIR}/kernel_linked.exe")
-set(KERNEL_PADDED "${CMAKE_BINARY_DIR}/kernel.padded.bin")
-set(KERNEL_SECTORS_INCLUDE "${CMAKE_BINARY_DIR}/kernel_sectors.inc")
+set(STAGE2_BIN "${CMAKE_BINARY_DIR}/stage2.bin")
+set(STAGE2_LINKED "${CMAKE_BINARY_DIR}/stage2_linked.exe")
 set(BOOT_BIN "${CMAKE_BINARY_DIR}/boot.bin")
 set(DISK_IMAGE "${CMAKE_BINARY_DIR}/xnf.img")
 
@@ -48,14 +50,12 @@ set(USER_IMAGE_BASE 0x10000000)
 # The PIT setup and the software clock account for the same hardware divisor.
 set(XNF_PIT_DIVISOR 11932)
 set(BOOT_VOLUME_BIN "${CMAKE_BINARY_DIR}/boot_volume.bin")
-set(BOOT_VOLUME_OBJECT "${CMAKE_BINARY_DIR}/boot_volume.obj")
 set(USER_CMD "${CMAKE_BINARY_DIR}/cmd.x")
 set(BOOT_VOLUME_PROGRAMS "${USER_CMD}")
 if(XNF_NEWLIB_ARCHIVE)
     set(USER_NEWLIB_PROBE "${CMAKE_BINARY_DIR}/newlib.x")
     list(APPEND BOOT_VOLUME_PROGRAMS "${USER_NEWLIB_PROBE}")
-    # Interactive programs run on the normal boot path. Keep the test-only
-    # image's conventional-memory footprint to the fixtures it executes.
+    # Interactive programs run on the normal boot path.
     if(NOT XNF_BUILD_TESTS)
         set(USER_SAYTIME "${CMAKE_BINARY_DIR}/saytime.x")
         list(APPEND BOOT_VOLUME_PROGRAMS "${USER_SAYTIME}")
@@ -72,15 +72,6 @@ add_custom_command(
         "${BOOT_VOLUME_SOURCE}" ${BOOT_VOLUME_FILES} ${BOOT_VOLUME_PROGRAMS}
     VERBATIM
 )
-add_custom_command(
-    OUTPUT "${BOOT_VOLUME_OBJECT}"
-    COMMAND "${NASM_EXECUTABLE}" -f win32 -o "${BOOT_VOLUME_OBJECT}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/kernel/boot/boot_volume.asm"
-    DEPENDS "${BOOT_VOLUME_BIN}" "${CMAKE_CURRENT_SOURCE_DIR}/kernel/boot/boot_volume.asm"
-    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-    VERBATIM
-)
-
 add_custom_command(
     OUTPUT "${KERNEL_ASM_OBJECT}"
     COMMAND "${NASM_EXECUTABLE}"
@@ -102,6 +93,7 @@ add_custom_command(
 set(KERNEL_C_SOURCES
     kernel/src/mem/address_space.c
     kernel/boot/boot_memory.c
+    kernel/boot/boot_ram.c
     kernel/src/drivers/clock.c
     kernel/src/drivers/conio.c
     kernel/src/io/file.c
@@ -170,8 +162,7 @@ if(XNF_BUILD_TESTS)
         )
         list(APPEND USER_TEST_OBJECTS "${USER_TEST_OBJECT}")
     endforeach()
-    # Optimize the test fixtures for size to preserve conventional memory.
-    # Kernel sources keep the same flags as the normal build.
+    # Keep disposable test code compact.
     set_source_files_properties(${KERNEL_TEST_SOURCES} PROPERTIES COMPILE_OPTIONS "-Os")
 endif()
 file(GLOB KERNEL_HEADERS CONFIGURE_DEPENDS
@@ -182,6 +173,8 @@ file(GLOB KERNEL_HEADERS CONFIGURE_DEPENDS
 # Keep the C files in CMake's code model so CLion can resolve their headers.
 # The real kernel objects are still built by the custom MinGW commands below.
 add_library(kernel_c_model OBJECT EXCLUDE_FROM_ALL ${KERNEL_C_SOURCES})
+target_sources(kernel_c_model PRIVATE kernel/boot/stage2.c)
+set_source_files_properties(kernel/boot/stage2.c PROPERTIES COMPILE_OPTIONS "-Os")
 target_include_directories(kernel_c_model PRIVATE kernel/include include)
 # Explicit i686 minimum; assembly checks CPUID before entering C. Keep the
 # IDE model and actual freestanding compile flags identical.
@@ -265,7 +258,7 @@ foreach(KERNEL_C_SOURCE IN LISTS KERNEL_C_SOURCES)
 endforeach()
 
 add_custom_command(
-    OUTPUT "${KERNEL_BIN}"
+    OUTPUT "${KERNEL_BIN}" "${KERNEL_LINKED_EXE}"
     # MinGW ld is PE-targeted. Its temporary image uses physical section
     # addresses; objcopy shifts only the file offsets to make a raw kernel.
     COMMAND "${KERNEL_LINKER}"
@@ -275,63 +268,61 @@ add_custom_command(
         "-T${CMAKE_CURRENT_SOURCE_DIR}/kernel/boot/kernel.ld"
         -o "${KERNEL_LINKED_EXE}"
         "${KERNEL_ASM_OBJECT}"
-        ${HELLO_TEST_IMAGE_OBJECT} "${BOOT_VOLUME_OBJECT}"
+        ${HELLO_TEST_IMAGE_OBJECT}
         ${USER_TEST_OBJECTS}
         ${KERNEL_C_OBJECTS}
     COMMAND "${KERNEL_OBJCOPY}"
-        --change-addresses -0x10000
+        --change-addresses -0x100000
         -O binary
         "${KERNEL_LINKED_EXE}"
         "${KERNEL_BIN}"
     DEPENDS
         "${KERNEL_ASM_OBJECT}"
-        ${HELLO_TEST_IMAGE_OBJECT} "${BOOT_VOLUME_OBJECT}"
+        ${HELLO_TEST_IMAGE_OBJECT}
         ${USER_TEST_OBJECTS}
         ${KERNEL_C_OBJECTS}
         "${CMAKE_CURRENT_SOURCE_DIR}/kernel/boot/kernel.ld"
     VERBATIM
 )
 
+set(STAGE2_ASM_OBJECT "${CMAKE_BINARY_DIR}/stage2_asm.obj")
+set(STAGE2_C_OBJECT "${CMAKE_BINARY_DIR}/stage2_c.obj")
+set(STAGE2_RAM_OBJECT "${CMAKE_BINARY_DIR}/stage2_ram.obj")
 add_custom_command(
-    OUTPUT "${KERNEL_PADDED}" "${KERNEL_SECTORS_INCLUDE}"
-    # Sector count is generated from the actual flat image, not a guessed size.
-    COMMAND "${CMAKE_COMMAND}"
-        "-DKERNEL_INPUT=${KERNEL_BIN}"
-        "-DKERNEL_PADDED=${KERNEL_PADDED}"
-        "-DKERNEL_INCLUDE=${KERNEL_SECTORS_INCLUDE}"
-        "-DNASM_EXECUTABLE=${NASM_EXECUTABLE}"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrepareKernel.cmake"
-    DEPENDS
-        "${KERNEL_BIN}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrepareKernel.cmake"
+    OUTPUT "${STAGE2_BIN}" "${STAGE2_LINKED}"
+    BYPRODUCTS "${STAGE2_ASM_OBJECT}" "${STAGE2_C_OBJECT}" "${STAGE2_RAM_OBJECT}"
+    COMMAND "${NASM_EXECUTABLE}" -f win32 -o "${STAGE2_ASM_OBJECT}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/kernel/boot/stage2.asm"
+    COMMAND "${KERNEL_C_COMPILER}" ${KERNEL_C_FLAGS} -Os
+        "-I${CMAKE_CURRENT_SOURCE_DIR}/kernel/include" "-I${CMAKE_CURRENT_SOURCE_DIR}/include"
+        -c "${CMAKE_CURRENT_SOURCE_DIR}/kernel/boot/stage2.c" -o "${STAGE2_C_OBJECT}"
+    COMMAND "${KERNEL_C_COMPILER}" ${KERNEL_C_FLAGS} -Os
+        "-I${CMAKE_CURRENT_SOURCE_DIR}/kernel/include" "-I${CMAKE_CURRENT_SOURCE_DIR}/include"
+        -c "${CMAKE_CURRENT_SOURCE_DIR}/kernel/boot/boot_ram.c" -o "${STAGE2_RAM_OBJECT}"
+    COMMAND "${KERNEL_LINKER}" -mi386pe --image-base 0 --disable-reloc-section
+        "-T${CMAKE_CURRENT_SOURCE_DIR}/kernel/boot/stage2.ld"
+        -o "${STAGE2_LINKED}" "${STAGE2_ASM_OBJECT}" "${STAGE2_C_OBJECT}" "${STAGE2_RAM_OBJECT}"
+    COMMAND "${KERNEL_OBJCOPY}" -O binary "${STAGE2_LINKED}" "${STAGE2_BIN}"
+    DEPENDS kernel/boot/stage2.asm kernel/boot/stage2.c kernel/boot/boot_ram.c
+        kernel/boot/stage2.ld ${KERNEL_HEADERS}
     VERBATIM
 )
 
 add_custom_command(
     OUTPUT "${BOOT_BIN}"
-    # Reassemble when the count changes: the loader embeds the total to read.
-    COMMAND "${NASM_EXECUTABLE}"
-        -f bin
-        "-I${CMAKE_BINARY_DIR}/"
-        -o "${BOOT_BIN}"
+    COMMAND "${NASM_EXECUTABLE}" -f bin -o "${BOOT_BIN}"
         "${CMAKE_CURRENT_SOURCE_DIR}/kernel/boot/boot.asm"
-    DEPENDS
-        "${CMAKE_CURRENT_SOURCE_DIR}/kernel/boot/boot.asm"
-        "${KERNEL_SECTORS_INCLUDE}"
+    DEPENDS kernel/boot/boot.asm
     VERBATIM
 )
 
 add_custom_command(
     OUTPUT "${DISK_IMAGE}"
-    COMMAND "${CMAKE_COMMAND}"
-        "-DBOOT_BIN=${BOOT_BIN}"
-        "-DKERNEL_PADDED=${KERNEL_PADDED}"
-        "-DDISK_IMAGE=${DISK_IMAGE}"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CreateDiskImage.cmake"
-    DEPENDS
-        "${BOOT_BIN}"
-        "${KERNEL_PADDED}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CreateDiskImage.cmake"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_disk_image.py"
+        "${BOOT_BIN}" "${STAGE2_BIN}" "${KERNEL_BIN}" "${BOOT_VOLUME_BIN}"
+        "${KERNEL_LINKED_EXE}" "${KERNEL_NM}" "${DISK_IMAGE}"
+    DEPENDS "${BOOT_BIN}" "${STAGE2_BIN}" "${KERNEL_BIN}" "${KERNEL_LINKED_EXE}"
+        "${BOOT_VOLUME_BIN}" cmake/build_disk_image.py
     VERBATIM
 )
 

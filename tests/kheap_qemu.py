@@ -69,12 +69,14 @@ def run_case(name, ram=128, entry='_kheap_test_entry', high=False, hook=None, ex
         if high:
             # All loans come from real high guest RAM. Many reserved odd pages
             # guarantee physical gaps even inside the large payload's extent.
-            entries = [(symbols['__kernel_start'], symbols['__kernel_end'] - symbols['__kernel_start'], 1, 1),
+            module_extent = ((build / 'boot_volume.bin').stat().st_size + 4095) & ~4095
+            boot_extent = symbols['__kernel_end'] + module_extent - symbols['__kernel_start']
+            entries = [(symbols['__kernel_start'], boot_extent, 1, 1),
                        (0x10000000, 0x1000000, 1, 1)]
             entries += [(0x10000000 + (2 * i + 1) * 4096, 4096, 2, 1) for i in range(15)]
             data = build / f'{name}-e820.bin'
             data.write_bytes(b''.join(struct.pack('<QQII', *item) for item in entries))
-            gdb_run(guest, port, [f'hbreak *{symbols["_boot_memory_check"]:#x}',
+            gdb_run(guest, port, [f'hbreak *{symbols["_memblock_init"]:#x}',
                                  'continue', 'delete breakpoints',
                                  f'restore {data.name} binary {symbols["_e820_map"]:#x}',
                                  f'set {{unsigned short}}{symbols["_e820_entry_count"]:#x} = {len(entries)}'],
@@ -87,10 +89,15 @@ def run_case(name, ram=128, entry='_kheap_test_entry', high=False, hook=None, ex
         physical = None
         virtual = None
         if hook is None:
-            time.sleep(1)
-            guest.qmp('stop')
-            initial = screen(guest, 'boot-screen')
-            assert 'Heap ready.' in initial and 'Kernel started.' in initial, initial
+            deadline = time.monotonic() + 10
+            while True:
+                time.sleep(0.1)
+                guest.qmp('stop')
+                initial = screen(guest, 'boot-screen')
+                if 'Heap ready.' in initial and 'Kernel started.' in initial:
+                    break
+                assert 'panic' not in initial and time.monotonic() < deadline, initial
+                guest.qmp('cont')
             assert guest.value('_heap_pages') == guest.value('_heap_allocations') == 0
             if expected is None:
                 baseline = ownership(guest, 'before')
@@ -150,7 +157,8 @@ def run_case(name, ram=128, entry='_kheap_test_entry', high=False, hook=None, ex
                 assert guest.value('_free_virtual_pages') == virtual
             else:
                 paging_snapshot(guest, 'after')
-                assert guest.value('_free_pages') == guest.value('_managed_pages')
+                module_pages = (guest.value('_boot_module_size') + 4095) // 4096
+                assert guest.value('_free_pages') == guest.value('_managed_pages') - module_pages
                 assert guest.value('_free_virtual_pages') == (0x10000000 - guest.value('_paging_identity_end')) // 4096
             if high:
                 assert guest.value('_kheap_test_high_physical') >= 0x10000000

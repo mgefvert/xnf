@@ -6,7 +6,7 @@
 #include "memory.h"
 #include "conio.h"
 #include "panic.h"
-#include "e820.h"
+#include "boot_info.h"
 #include "mm.h"
 
 #define MEMBLOCK_MAX_REGIONS 128u
@@ -180,7 +180,8 @@ static void reserve_available(uint64_t base, uint64_t end, MemblockType type)
     uint32_t i;
 
     if (end <= base || (type != MEMBLOCK_KERNEL &&
-                        type != MEMBLOCK_BOOT_ALLOCATED)) {
+                        type != MEMBLOCK_BOOT_ALLOCATED &&
+                        type != MEMBLOCK_BOOT_MODULE)) {
         kernel_panic("Memblock", "invalid reservation");
     }
     /* Check the entire requested range before mutating any region. Otherwise
@@ -283,6 +284,9 @@ void memblock_init(void)
     /* The linker bounds include image, .bss, alignment padding, and stack. */
     reserve_available((uint32_t)kernel_start, (uint32_t)kernel_end,
                       MEMBLOCK_KERNEL);
+    uint64_t module_end = ((uint64_t)boot_module_base + boot_module_size +
+                           PAGE_SIZE - 1u) & ~((uint64_t)PAGE_SIZE - 1u);
+    reserve_available(boot_module_base, module_end, MEMBLOCK_BOOT_MODULE);
     initialized = 1;
 }
 
@@ -368,6 +372,7 @@ static const char *memblock_type_name(MemblockType type)
     case MEMBLOCK_RESERVED: return "RESERVED";
     case MEMBLOCK_KERNEL: return "KERNEL";
     case MEMBLOCK_BOOT_ALLOCATED: return "BOOT_ALLOCATED";
+    case MEMBLOCK_BOOT_MODULE: return "BOOT_MODULE";
     case MEMBLOCK_ACPI_RECLAIMABLE: return "ACPI_RECLAIMABLE";
     case MEMBLOCK_ACPI_NVS: return "ACPI_NVS";
     default: return "INVALID";

@@ -1,10 +1,11 @@
 # XNF volumes and files
 
-Normal boot mounts the embedded FAT32 volume as **boot:** and the synthetic
+Normal boot mounts the FAT32 module as **boot:** and the synthetic
 device namespace as **sys:** before starting the scheduler. The FAT32 volume
 supplies read-only system data from [disks/boot](../disks/boot).
-The build ships `readme.txt` and the [command shell](#xnf-executables). The BIOS still loads the kernel from
-its boot device. At runtime, `boot:` reads the kernel-resident payload.
+The build ships `readme.txt` and the [command shell](#xnf-executables).
+Stage 2 loads the volume payload separately from the kernel. At runtime
+`boot:` reads the module through a read-only kernel mapping.
 
 ## Drive names and ownership
 
@@ -16,11 +17,12 @@ layer lowercases the drive name and looks up a typed object under
 layer each handle case folding for their own part of the path.
 
 Mount validates the sparse RAM disk and FAT32 geometry before publishing the
-name. A duplicate mount fails. A regular open takes a volume reference and
-keeps its own file offset. Unmount removes the name. Open files continue to
-use the same immutable backing until they close. The caller supplying a
-payload must keep it alive through that point. The embedded payload lives
-for the life of the kernel.
+name. A duplicate mount fails. Open files and directories hold volume
+references. Kernel-side unmount removes the name, so new opens fail and
+existing handles continue to work. The final reference to the boot volume
+releases its mapping and physical frames. Mounting `boot:` again would
+require another payload. For RAM disks mounted with caller-supplied
+storage, the caller keeps that backing alive through the final close.
 
 ## Descriptor ABI
 
@@ -76,8 +78,8 @@ paths against its own current directory before invoking the kernel.
 
 The [image builder](../cmake/build_boot_volume.py) emits a little-endian
 logical sector count followed by sorted records consisting of a 32-bit LBA
-and a 512-byte sector. Omitted logical sectors read as zero. This fits a
-valid FAT32 geometry in the conventional-memory BIOS load window. The builder
+and a 512-byte sector. Omitted logical sectors read as zero, keeping the
+stored image compact while presenting valid FAT32 geometry. The builder
 rejects filenames outside the supported 8.3 subset and case-folded name
 collisions.
 
@@ -100,11 +102,12 @@ absolute path. The shell waits for that child before printing its next
 prompt. The child gets standard terminal descriptors. The command takes
 the executable path alone.
 
-`python tests/fileio_qemu.py --build cmake-build-tests` checks the embedded
+`python tests/fileio_qemu.py --build cmake-build-tests` checks the boot volume
 file from ring 3 at 128 and 512 MiB. The suite also mounts a separate RAM
 fixture to check subdirectories, fragmented reads, corrupt-chain rejection,
 and malformed executable rejection without resource leaks.
-It checks that unmount preserves existing opens and that close and process exit
-release descriptor and volume references.
+It checks that unmount preserves open files and directories, that the last
+close returns the module's physical and virtual pages, and that process
+exit releases descriptor and volume references.
 `python tests/cmd_qemu.py --build cmake-build-debug` boots the shell and
 exercises its commands through PS/2 input.

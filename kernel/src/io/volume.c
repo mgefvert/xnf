@@ -4,15 +4,25 @@
 #include "fat32.h"
 #include "system_volume.h"
 
-extern const uint8_t boot_volume_bytes[];
-extern const uint32_t boot_volume_size;
+#include "boot_info.h"
+#include "panic.h"
+#include "preempt.h"
+#include "vmm.h"
 
 typedef struct MountedVolume {
     Fat32 fat;
+    const void *owned_pages;
     bool system;
 } MountedVolume;
 
-static const ObjectType volume_type = {"Mounted volume", sizeof(MountedVolume), 0};
+static void volume_destroy(void *body)
+{
+    MountedVolume *volume = body;
+    if (volume->owned_pages && !vmm_free_pages((void *)volume->owned_pages))
+        kernel_panic("Volume", "lost boot module mapping");
+}
+
+static const ObjectType volume_type = {"Mounted volume", sizeof(MountedVolume), volume_destroy};
 
 enum { VOLUME_PREFIX = sizeof("/volume/") - 1 };
 _Static_assert(XNF_VOLUME_NAME_MAX + VOLUME_PREFIX == OBJECT_NAME_MAX, "volume name ABI");
@@ -33,11 +43,13 @@ static bool volume_key(StringView drive, char key[OBJECT_NAME_MAX])
     return true;
 }
 
-static int mount(StringView name, const MountedVolume *volume)
+static int mount(StringView name, MountedVolume *volume)
 {
     Object *object;
-    if (object_create(&volume_type, &object) != OBJECT_OK)
+    if (object_create(&volume_type, &object) != OBJECT_OK) {
+        volume_destroy(volume);
         return FILE_NO_MEMORY;
+    }
     MountedVolume *body = object_body(object, &volume_type);
     *body = *volume;
     ObjectResult result = object_publish(name, object);
@@ -61,7 +73,7 @@ int volume_mount_fat32(StringView drive, const uint8_t *bytes, uint32_t size)
 
 bool system_volume_mount(void)
 {
-    const MountedVolume volume = {.system = true};
+    MountedVolume volume = {.system = true};
     return mount(STRING_VIEW_LITERAL("/volume/sys"), &volume) == 0;
 }
 
@@ -77,7 +89,26 @@ int volume_read_name(uint32_t index, XnfVolumeEntry *entry)
 
 bool boot_volume_mount(void)
 {
-    return volume_mount_fat32(STRING_VIEW_LITERAL("boot"), boot_volume_bytes, boot_volume_size) == 0;
+    preempt_disable();
+    bool mounted = false;
+    uint32_t size = boot_module_size;
+    if (size) {
+        uint32_t pages = (uint32_t)(((uint64_t)size + PAGE_SIZE - 1u) / PAGE_SIZE);
+        const void *mapping = vmm_adopt_pages(boot_module_base, pages);
+        if (mapping) {
+            /* Ownership has moved to VMM. A remount needs a new payload. */
+            boot_module_size = 0;
+            boot_module_base = 0;
+            RamDisk disk;
+            MountedVolume volume = {.owned_pages = mapping};
+            if (ramdisk_init(&disk, mapping, size) && fat32_mount(&volume.fat, &disk))
+                mounted = mount(STRING_VIEW_LITERAL("/volume/boot"), &volume) == 0;
+            else
+                volume_destroy(&volume);
+        }
+    }
+    preempt_enable();
+    return mounted;
 }
 
 int volume_unmount(StringView drive)

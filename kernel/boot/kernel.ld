@@ -1,20 +1,18 @@
 /*
- * Place the flat kernel at its BIOS load address and expose reservation bounds.
+ * Place the flat kernel at its stage-2 load address and expose reservation bounds.
  * Loaded sections, zeroed .bss, and the uninitialized stack have distinct lifetimes.
  */
 
 SECTIONS
 {
-    /* The BIOS loads the first kernel byte at physical 0x10000. */
-    . = 0x10000;
+    /* Stage 2 loads the first kernel byte at physical 1 MiB. */
+    . = 0x100000;
     __kernel_start = .;
 
     .boot :
     {
         KEEP(*(.boot))
     }
-    /* The real-mode entry, BIOS data and temporary stack use 16-bit offsets. */
-    ASSERT(SIZEOF(.boot) < 0x10000, "kernel entry exceeds its real-mode segment")
 
     .text :
     {
@@ -64,7 +62,7 @@ SECTIONS
 
     /* Exclusive end includes the entire reserved bootstrap stack. */
     __kernel_end = .;
-    ASSERT(__kernel_end <= 0xA0000, "kernel extent overlaps VGA/firmware aperture")
+    ASSERT(__kernel_end < 0x10000000, "kernel extent leaves no kernel virtual arena")
 
     /DISCARD/ :
     {

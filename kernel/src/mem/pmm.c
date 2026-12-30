@@ -35,7 +35,8 @@ static bool frame_is_managed(uint32_t address)
         if (region->base > address) {
             return false;
         }
-        if (region->type == MEMBLOCK_AVAILABLE && region->base <= address &&
+        if ((region->type == MEMBLOCK_AVAILABLE || region->type == MEMBLOCK_BOOT_MODULE) &&
+            region->base <= address &&
             end <= region->base + region->length) {
             return true;
         }
@@ -63,7 +64,8 @@ void pmm_init(void)
         uint32_t last;
         uint32_t frame;
 
-        if (region->type != MEMBLOCK_AVAILABLE || region->base >= PHYSICAL_END) {
+        if ((region->type != MEMBLOCK_AVAILABLE && region->type != MEMBLOCK_BOOT_MODULE) ||
+            region->base >= PHYSICAL_END) {
             continue;
         }
         /* memblock_init already rejected E820 address/length overflow.
@@ -83,11 +85,15 @@ void pmm_init(void)
         for (frame = first; frame < last; ++frame) {
             /* Division selects a 32-bit bitmap word; remainder selects its
                bit. Clearing that bit changes this full frame to free. */
-            bitmap[frame / WORD_BITS] &= ~(1u << (frame % WORD_BITS));
+            /* The boot module enters PMM already allocated and can be freed
+               through ordinary frame release once its volume is destroyed. */
+            if (region->type == MEMBLOCK_AVAILABLE) {
+                bitmap[frame / WORD_BITS] &= ~(1u << (frame % WORD_BITS));
+                ++free_pages;
+            }
             ++managed_pages;
         }
     }
-    free_pages = managed_pages;
     next_word = 0;
     /* Reservations have been imported. With IRQs still disabled, freeze the
        bootstrap pool before publishing PMM ownership or restoring IF. */

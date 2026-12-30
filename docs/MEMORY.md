@@ -24,16 +24,16 @@ addresses. No allocation is needed to manage either array.
 
 ## Early safety check
 
-Before `.bss` is cleared or the final stack is used, `boot_memory_check()`
-requires the whole kernel extent to be usable RAM. Enabled non-available
-E820 overlaps and coverage holes reject boot. It uses the temporary loaded
-stack, not allocator state. See [boot and CPU setup](BOOT.md) for the
-entry sequence and early failure path.
+Stage 2 validates the complete kernel and boot module destinations before
+copying either payload. Before clearing `.bss` or using the final stack,
+`boot_memory_check()` runs on the loader's temporary stack and copies the
+validated handoff into kernel data. Enabled non-available E820 overlaps and coverage
+holes reject boot. See [boot and CPU setup](BOOT.md) for the entry sequence.
 
 ## Building the map
 
 `memblock_init()` imports the BIOS E820 entries already collected by
-`kernel/boot/kernel.asm`. Type 1 becomes `AVAILABLE`, type 3 becomes
+stage 2. Type 1 becomes `AVAILABLE`, type 3 becomes
 `ACPI_RECLAIMABLE`, type 4 becomes `ACPI_NVS`, and all other reported
 types become `RESERVED`. Gaps between reported ranges become `UNAVAILABLE`;
 addresses beyond the final reported range are also unavailable to the
@@ -50,7 +50,9 @@ The first physical page `[0, 4096)` is explicitly `RESERVED`. The linker
 range `[__kernel_start, __kernel_end)` is then marked `KERNEL`. It includes
 the loaded image, `.bss`, alignment gap, and bootstrap stack. This reservation
 must be entirely within E820 available RAM; an overlap with firmware-reserved
-or unknown memory stops boot.
+or unknown memory stops boot. Memblock marks the module frames
+`BOOT_MODULE`. The loader's low-memory ranges have already been retired,
+so their complete E820-usable pages remain `AVAILABLE`.
 
 ## API
 
@@ -77,10 +79,10 @@ E820 ranges above 4 GiB remain in the map without truncation. A successful
 allocation never returns address zero. No memory is cleared by
 `memblock_alloc()`; callers must initialize it if needed.
 
-`kernel_main()` dumps the map, prepares and enables paging, initializes the
+`kernel_main()` builds the map, prepares and enables paging, initializes the
 PMM (which permanently retires `memblock_alloc()`), then initializes VMM and heap
-before starting the normal thread demonstration. The PMM self-test runs only in
-test builds. Ordinary boot makes no bootstrap allocations now that all paging
+before mounting the module. Test builds dump the map, run the PMM self-test,
+and leave the module for test entry points. Ordinary boot makes no bootstrap allocations now that all paging
 structures are static; the memblock allocator remains available for future
 pre-paging needs and is still permanently retired by PMM handover.
 
@@ -103,6 +105,8 @@ existing reservations. PMM free validation continues to consult this map.
 `kernel/include/pmm.h` provides allocation/freeing of individual 4 KiB physical frames.
 Only complete pages of normalized available RAM below 4 GiB are managed.
 Kernel, bootstrap, page-zero, and firmware reservations remain unavailable.
+Module frames are managed and enter PMM already allocated. VMM takes ownership
+when it maps the module and returns the frames when the volume is destroyed.
 The 128 KiB PMM bitmap is part of the kernel's reserved `.bss`.
 
 `pmm_alloc_page()` uses one circular bitmap search and one word hint. There
@@ -123,7 +127,8 @@ virtual address may be backed by any PMM frame below 4 GiB.
 - Page zero is permanently unmapped.
 - `[4096, paging_identity_end)` is the permanent bootstrap identity map.
   Its end includes the entire linked kernel, stack, VGA, and all bootstrap
-  allocations, rounded up to 4 MiB (with a 4 MiB minimum).
+  allocations, rounded up to a page boundary. The adjacent boot module
+  is outside this identity range.
 - `[paging_identity_end, 0x10000000)` is the dynamic VMM arena. Its unused
   pages have zero PTEs; virtual reservation does not allocate physical RAM.
 
@@ -133,16 +138,14 @@ Paging uses non-PAE, 4 KiB pages. All kernel mappings are supervisor-only.
 960 PDEs and unused PTEs remain zero. The page directory is also page-aligned
 in `.bss`, costing another 4 KiB. Preparation allocates nothing. The required
 identity extent includes any earlier bootstrap allocations and all static
-structures, then is rounded up to the 4 MiB table boundary.
+structures.
 
 The tables and VMM metadata are included in the linker-defined kernel extent
-and stay accessible through the permanent identity map. The linker rejects
-an extent reaching beyond the start of the VGA aperture at `0xA0000`;
-the early check and memblock additionally require the complete extent to be
-E820-available RAM, so an earlier firmware reservation stops initialization
-before `.bss` is touched. `.bss` does not add bytes to the BIOS-loaded image.
-Executable/data growth uses part of the same conventional-memory footprint.
-The BIOS loader reads that image in chunks.
+and stay accessible through the permanent identity map. The kernel starts at
+1 MiB. The linker bounds its extent below the kernel/user virtual boundary,
+and early validation requires E820-usable RAM for the full extent.
+The disk image includes only loaded kernel sections. The manifest includes
+`.bss` and stack space in the extent checked before the first copy.
 
 Activation sets CR0.PG and CR0.WP, loads CR3, and clears CR4.PAE/PSE. WP makes
 supervisor writes honor read-only page permissions. The i686 baseline provides
@@ -172,6 +175,9 @@ They must not be used to bypass VMM ownership or modify live VMM allocations.
   virtually contiguous, zeroed, writable supervisor pages. Backing physical
   frames need not be contiguous. Returns null for zero/oversized requests,
   use before initialization, fragmented virtual space, or exhaustion.
+- `vmm_adopt_pages(physical_base, count)`: take ownership of an allocated
+  contiguous PMM run above the identity map and map it read-only without
+  clearing its contents. Failure leaves ownership with the caller.
 - `vmm_free_pages(base)`: release the complete allocation at its original
   base. Returns false for null, unaligned/interior/out-of-range pointers,
   permanent mappings, use before initialization, and double frees.

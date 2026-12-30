@@ -78,10 +78,12 @@ def run_case(ram, function='_vmm_test_entry', fault=None, high_fixture=False, na
     guest = Guest(name, ram, port)
     try:
         if high_fixture:
-            # Low RAM contains only the kernel reservation in this firmware
+            # Low RAM contains only the kernel and module in this firmware
             # map. Every allocatable frame lies in real high guest RAM; a hole
             # forces noncontiguous backing regardless of PMM search order.
-            entries = [(symbols['__kernel_start'], symbols['__kernel_end'] - symbols['__kernel_start'], 1, 1),
+            module_extent = ((build / 'boot_volume.bin').stat().st_size + 4095) & ~4095
+            boot_extent = symbols['__kernel_end'] + module_extent - symbols['__kernel_start']
+            entries = [(symbols['__kernel_start'], boot_extent, 1, 1),
                        (0x10000000, 0x1000000, 1, 1), (0x10001000, 4096, 2, 1)]
             data = build / f'{name}-e820.bin'
             data.write_bytes(b''.join(struct.pack('<QQII', *entry) for entry in entries))
@@ -89,7 +91,7 @@ def run_case(ram, function='_vmm_test_entry', fault=None, high_fixture=False, na
             commands.write_text('\n'.join([
                 'set pagination off', 'set confirm off', 'set architecture i386',
                 f'target remote 127.0.0.1:{port}',
-                f'hbreak *{symbols["_boot_memory_check"]:#x}', 'continue', 'delete breakpoints',
+                f'hbreak *{symbols["_memblock_init"]:#x}', 'continue', 'delete breakpoints',
                 f'restore {data.name} binary {symbols["_e820_map"]:#x}',
                 f'set {{unsigned short}}{symbols["_e820_entry_count"]:#x} = {len(entries)}',
                 'detach', 'quit',

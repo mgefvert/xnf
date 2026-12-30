@@ -2,7 +2,7 @@
 
 Checks the boot self-test, all bitmap bits against an independent E820 model,
 control registers, timer progress, and exception/reset logs. Optional GDB tests
-inject synthetic E820 maps before the early memory check; unmapped high frames are never
+inject synthetic E820 maps before memblock import; unmapped high frames are never
 dereferenced. A separate guest verifies that a late bootstrap allocation panics
 and halts without changing PMM state. Logs and snapshots stay in the build directory.
 """
@@ -59,7 +59,7 @@ def run_case(name, ram, fixture=None, retirement_probe=False):
             commands.write_text('\n'.join([
                 'set pagination off', 'set confirm off', 'set architecture i386',
                 f'target remote 127.0.0.1:{port}',
-                f'hbreak *{symbols["_boot_memory_check"]:#x}', 'continue', 'delete breakpoints',
+                f'hbreak *{symbols["_memblock_init"]:#x}', 'continue', 'delete breakpoints',
                 f'restore {data.name} binary {symbols["_e820_map"]:#x}',
                 f'set {{unsigned short}}{symbols["_e820_entry_count"]:#x} = {len(fixture)}',
                 f'set {{unsigned char}}{symbols["_e820_detection_failed"]:#x} = 0',
@@ -93,13 +93,17 @@ def run_case(name, ram, fixture=None, retirement_probe=False):
             if entry & 1:
                 table = entry & ~4095
                 occupied.append((table, table + 4096))
-        # Current startup has no other memblock_alloc call sites.
+        module_base = guest.value('_boot_module_base')
+        module_pages = (guest.value('_boot_module_size') + 4095) // 4096
+        occupied.append((module_base, module_base + module_pages * 4096))
+        # The loader's low pages are covered by the normal E820 checks.
         expected, managed = expected_bitmap(entries, occupied)
         # Startup's ownership tests must return every loan. Matching all bits,
         # not only counters, detects freeing a wrong but equally sized set.
         actual = guest.read(symbols['_bitmap'], 128 * 1024, 'bitmap')
         assert actual == expected, f'{name}: bitmap differs from independent E820 model'
-        assert guest.value('_managed_pages') == guest.value('_free_pages') == managed
+        assert guest.value('_free_pages') == managed
+        assert guest.value('_managed_pages') == managed + module_pages
         if name == 'pmm-top-frame':
             match = re.search(r'PMM allocation test: (.*?) release OK', screen)
             allocated = {int(value, 16) for value in re.findall(r'0x[0-9A-F]+', match[1])}
@@ -147,7 +151,7 @@ def run_case(name, ram, fixture=None, retirement_probe=False):
         log = (build / f'{name}-qemu.log').read_text()
         assert not re.search(r'check_exception|Triple fault|v=(?:0d|0e|08)', log, re.I)
         assert log.count('CPU Reset') == 2, 'unexpected reset'
-        print(f'{name}: PASS, managed/free={managed}, bitmap matches, timer continues')
+        print(f'{name}: PASS, managed={managed + module_pages}, free={managed}, bitmap matches, timer continues')
         print('\n'.join(line for line in screen.splitlines() if line.startswith('PMM')))
     finally:
         guest.close()
@@ -167,8 +171,9 @@ if __name__ == '__main__':
                    (0x100010000, 0x10000, 1, 1)]
         run_case('pmm-overlaps', 128, entries)
         run_case('pmm-reversed', 128, list(reversed(entries)))
+        module_extent = ((build / 'boot_volume.bin').stat().st_size + 4095) & ~4095
         run_case('pmm-top-frame', 128, [
-            (symbols['__kernel_start'], symbols['__kernel_end'] - symbols['__kernel_start'], 1, 1),
+            (symbols['__kernel_start'], symbols['__kernel_end'] + module_extent - symbols['__kernel_start'], 1, 1),
             (0xffffd000, 3 * 4096, 1, 1)])
         run_case('pmm-disabled', 128, [
             (0, 0x9fc00, 1, 1), (0x100000, 0x3f00000, 1, 1),

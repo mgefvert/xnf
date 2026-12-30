@@ -44,8 +44,8 @@ Register new kernel C sources in `KERNEL_C_SOURCES` in `CMakeLists.txt`.
 The list fixes link order, and generated objects mirror the source tree under
 `objects/`. CMake discovers headers under `kernel/include/` and `include/`.
 Optional C tests live under `tests/kernel/` and are included only when
-`XNF_BUILD_TESTS=ON`. Those test sources use `-Os` to leave room in the
-conventional-memory footprint. Kernel sources retain the normal flags. The CLion
+`XNF_BUILD_TESTS=ON`. Those test sources use `-Os` to keep the test image
+compact. Kernel sources retain the normal flags. The CLion
 code model uses the same per-source flags. Test functions stay outside normal
 allocator headers.
 
@@ -54,34 +54,31 @@ allocator headers.
 1. Assemble `kernel/boot/kernel.asm` with NASM `-f win32`. It includes
    `paging.asm`, `interrupts.asm`, and `threads.asm` from `kernel/arch/i386/`
    after switching to `BITS 32`. All three are explicit build dependencies.
-2. Compile the freestanding C files, build the user image described below, and
-   link with `kernel/boot/kernel.ld`. The `.boot` section comes first and keeps the real-mode
-   entry and temporary stack in the initial 64 KiB segment.
+2. Compile the freestanding C files and link with `kernel/boot/kernel.ld`.
+   The `.boot` section comes first and contains the 32-bit kernel entry.
 3. MinGW's PE-oriented linker produces an intermediate `kernel_linked.exe`
    whose section addresses match physical placement. It is a symbol source
    for tests, not a Windows program to launch.
-4. `objcopy --change-addresses -0x10000 -O binary` produces `kernel.bin`.
-   This arranges flat-file offsets; it does not change already-linked symbol
-   references inside the code. `.bss` and the final stack consume RAM, not
-   bytes in this flat file.
-5. `cmake/PrepareKernel.cmake` rounds the file size upward to 512-byte sectors,
-   checks that the padded load fits below `0xA0000`, and produces
-   `kernel.padded.bin` and `kernel_sectors.inc`. NASM generates any required
-   zero padding.
-6. Assemble `kernel/boot/boot.asm` with the generated include. The loader uses the total
-   sector count to issue successive BIOS reads of up to 64 sectors.
-7. `cmake/CreateDiskImage.cmake` checks sizes and concatenates the 512-byte
-   boot sector and padded kernel into `xnf.img`: boot is LBA 0, kernel LBA 1.
+4. `objcopy --change-addresses -0x100000 -O binary` produces `kernel.bin`.
+   This adjusts flat-file offsets and preserves linked code references.
+   `.bss` and the final stack occupy RAM outside the flat file.
+5. Assemble the 512-byte stage 1. Link stage 2 and its early RAM validator
+   at `0x8000`, then extract `stage2.bin`. The link limits stage 2 to the
+   space before the manifest.
+6. `cmake/build_disk_image.py` generates the manifest from the kernel
+   link bounds and exact payload sizes. It writes stage 1 at LBA 0, padded
+   stage 2 at LBAs 1–15, the manifest at LBA 16, and the padded kernel
+   and padded boot-volume module from LBA 17 onward into `xnf.img`.
 
 Generated objects, temporary padding files, binaries, includes, and disk images
 belong in the build directory. The source tree holds source and build scripts.
 
-### Embedded boot volume
+### Boot volume module
 
 The build runs `cmake/build_boot_volume.py` on [disks/boot](../disks/boot)
-to generate `boot_volume.bin` in the build directory. NASM embeds its sparse
-sectors in the kernel's read-only data. Editing, adding, or removing files
-rebuilds the payload. The build also links [user/cmd/cmd.c](../user/cmd/cmd.c) and
+to generate `boot_volume.bin` in the build directory. Stage 2 loads it
+separately from the kernel. Editing, adding, or removing files rebuilds the
+payload. The build also links [user/cmd/cmd.c](../user/cmd/cmd.c) and
 its assembly entry point as `cmd.x` with the MinGW PE32 linker, then adds
 that generated executable to the volume root. See [file I/O](FILEIO.md)
 for the loader and shell.
@@ -222,14 +219,14 @@ See [THREADS.md](THREADS.md).
 
 ### Boot checks
 
-The boot suite requires GDB. It builds a separate disk with at least 197 kernel
-sectors, compares every padded byte in RAM at the kernel entry breakpoint, and
-verifies that initialization and timer ticks follow. It also checks ordinary
-128/512 MiB boots, rejection
-of 486/Pentium CPUs, the real legacy-response normalization branch, and
-disabled reservations. Rejected reserved `.bss`/stack, gapped, disabled-RAM,
-and overflowing layouts must leave sentinel bytes throughout `.bss` and the
-final stack unchanged and remain halted without exceptions or resets.
+The boot suite requires GDB. It builds a disk with a kernel larger than the
+former conventional-memory window, compares both payloads in RAM at the
+kernel entry breakpoint, and checks initialization and timer progress.
+Normal builds must reach the shell prompt. The suite also checks 128/512 MiB
+boots, rejection of 486/Pentium CPUs, legacy E820 normalization, and disabled
+reservations. Invalid maps leave sentinel bytes unchanged in the loaded
+destinations, `.bss`, and the final stack. A separate kernel-side fixture
+checks rejection before `.bss` is cleared even after a successful stage-2 copy.
 
 ### PMM checks
 

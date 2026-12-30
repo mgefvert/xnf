@@ -1,4 +1,5 @@
 /* Mount the production payload, run the file probe, then verify ownership. */
+#include "boot_info.h"
 #include "clock.h"
 #include "kheap.h"
 #include "kernel_test.h"
@@ -82,23 +83,12 @@ static void check_clock_snapshot(void)
 void fileio_test_start(void)
 {
     uint32_t allocated = kheap_live_allocations();
+    uint32_t module_pages = (boot_module_size + PAGE_SIZE - 1u) / PAGE_SIZE;
     __asm__ volatile ("sti" : : : "memory");
-    if (!scheduler_start(0, 0) || !boot_volume_mount())
+    if (!scheduler_start(0, 0) || !module_pages || !boot_volume_mount() || boot_volume_mount())
         kernel_panic("File I/O test", "startup failed");
     check_cluster_chains();
     check_clock_snapshot();
-
-    VolumeFile pinned;
-    if (volume_open(STRING_VIEW_LITERAL("boot:\\readme.txt"), &pinned) ||
-        volume_unmount(STRING_VIEW_LITERAL("BOOT")) ||
-        volume_open(STRING_VIEW_LITERAL("boot:\\readme.txt"), &pinned) != FILE_NO_DEVICE)
-        kernel_panic("File I/O test", "drive removal failed");
-    uint8_t byte;
-    if (volume_read(&pinned, &byte, 1) != 1 || byte != 'W')
-        kernel_panic("File I/O test", "unmounted volume lost open file");
-    object_release(pinned.volume);
-    if (!boot_volume_mount() || boot_volume_mount())
-        kernel_panic("File I/O test", "mount or duplicate detection failed");
 
     uint32_t mounted = kheap_live_allocations();
     ProcessImage image = hello_test_image;
@@ -114,9 +104,24 @@ void fileio_test_start(void)
             kernel_panic("File I/O test", "process cleanup timed out");
     } while (kheap_live_allocations() != mounted);
 
-    if (volume_unmount(STRING_VIEW_LITERAL("boot")) ||
-        !vmm_free_pages(fileio_test_payload) || kheap_live_allocations() != allocated ||
-        pmm_free_pages() != physical_before_fixture || vmm_free_page_count() != virtual_before_fixture)
+    VolumeFile pinned, reopened;
+    VolumeDirectory directory;
+    if (volume_open(STRING_VIEW_LITERAL("boot:\\readme.txt"), &pinned) ||
+        volume_opendir(STRING_VIEW_LITERAL("boot:"), &directory) ||
+        volume_unmount(STRING_VIEW_LITERAL("BOOT")) ||
+        volume_open(STRING_VIEW_LITERAL("boot:\\readme.txt"), &reopened) != FILE_NO_DEVICE)
+        kernel_panic("File I/O test", "drive removal failed");
+    uint8_t byte;
+    if (volume_read(&pinned, &byte, 1) != 1 || byte != 'W')
+        kernel_panic("File I/O test", "unmounted volume lost open file");
+    object_release(pinned.volume);
+    XnfDirEntry entry;
+    if (volume_readdir(&directory, &entry) != 1)
+        kernel_panic("File I/O test", "unmounted volume lost open directory");
+    object_release(directory.volume);
+    if (!vmm_free_pages(fileio_test_payload) || kheap_live_allocations() != allocated ||
+        pmm_free_pages() != physical_before_fixture + module_pages ||
+        vmm_free_page_count() != virtual_before_fixture)
         kernel_panic("File I/O test", "resources leaked");
     fileio_test_done = 1;
     scheduler_finish_bootstrap();

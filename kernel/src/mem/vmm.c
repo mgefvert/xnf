@@ -76,7 +76,7 @@ static void release_page(uint32_t page)
     }
 }
 
-static void *vmm_alloc_pages_impl(uint32_t page_count)
+static void *vmm_alloc_pages_impl(uint32_t page_count, uint32_t physical_base)
 {
     uint32_t page;
     uint32_t run = 0;
@@ -105,17 +105,17 @@ static void *vmm_alloc_pages_impl(uint32_t page_count)
         mark(occupied, start + page, true);
     }
     while (mapped < page_count) {
-        /* Only virtual addresses must be adjacent. Each physical loan is
-           independent and can come from anywhere below the 4 GiB limit. */
-        uint32_t physical = pmm_alloc_page();
+        /* Adopt the existing contiguous payload or take independent loans
+           from anywhere below the 4 GiB limit. */
+        uint32_t physical = physical_base ? physical_base + mapped * PAGE_SIZE : pmm_alloc_page();
         uint32_t address = (start + mapped) * PAGE_SIZE;
         volatile uint32_t *destination;
         uint32_t word;
         if (physical == 0) {
             break;
         }
-        if (!paging_map(address, physical, PAGING_WRITABLE)) {
-            if (!pmm_free_page(physical)) {
+        if (!paging_map(address, physical, physical_base ? 0 : PAGING_WRITABLE)) {
+            if (!physical_base && !pmm_free_page(physical)) {
                 kernel_panic("VMM", "rollback lost an unmapped physical frame");
             }
             /* An occupied PTE in a free VMM slot indicates corruption. */
@@ -124,9 +124,10 @@ static void *vmm_alloc_pages_impl(uint32_t page_count)
         ++mapped;
         /* Clear through the new virtual mapping, never through the physical
            integer. Otherwise high or otherwise unmapped RAM would fault. */
-        destination = (volatile uint32_t *)address;
-        for (word = 0; word < PAGE_SIZE / sizeof(uint32_t); ++word) {
-            destination[word] = 0;
+        if (!physical_base) {
+            destination = (volatile uint32_t *)address;
+            for (word = 0; word < PAGE_SIZE / sizeof(uint32_t); ++word)
+                destination[word] = 0;
         }
     }
     /* No allocation boundary has been published yet. On exhaustion, release
@@ -143,7 +144,7 @@ static void *vmm_alloc_pages_impl(uint32_t page_count)
     }
     /* Separate head/tail markers distinguish adjacent allocations without
        storing a byte count in caller-accessible memory. Publish only after
-       every page is mapped and zeroed. */
+       every page is mapped and new allocations have been zeroed. */
     mark(heads, start, true);
     mark(tails, start + page_count - 1u, true);
     free_virtual_pages -= page_count;
@@ -211,7 +212,19 @@ void *vmm_alloc_pages(uint32_t count)
 {
     void *result;
     preempt_disable();
-    result = vmm_alloc_pages_impl(count);
+    result = vmm_alloc_pages_impl(count, 0);
+    preempt_enable();
+    return result;
+}
+
+const void *vmm_adopt_pages(uint32_t physical_base, uint32_t count)
+{
+    if (physical_base < paging_identity_end || !physical_base ||
+        (physical_base & (PAGE_SIZE - 1u)) ||
+        (uint64_t)physical_base + (uint64_t)count * PAGE_SIZE > PHYSICAL_END)
+        return 0;
+    preempt_disable();
+    const void *result = vmm_alloc_pages_impl(count, physical_base);
     preempt_enable();
     return result;
 }

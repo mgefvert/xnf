@@ -18,8 +18,8 @@ typedef struct E820Entry {
 } E820Entry;
 
 _Static_assert(sizeof(E820Entry) == 24, "E820 entry must match assembly");
-/* These buffers are in the loaded image, not .bss: they must survive the later
-   zeroing pass and be readable during the pre-.bss safety check. */
+/* The pre-.bss kernel handoff check copies these records from stage 2 into
+   the loaded kernel data so the low-memory source can be reclaimed. */
 extern uint16_t e820_entry_count;
 extern uint8_t e820_detection_failed;
 extern E820Entry e820_map[E820_MAX_ENTRIES];

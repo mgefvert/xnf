@@ -4,6 +4,7 @@
  */
 
 #include "paging.h"
+#include "boot_info.h"
 #include "memory.h"
 #include "conio.h"
 #include "panic.h"
@@ -38,20 +39,17 @@ static bool enabled;
 
 static uint64_t required_end(void)
 {
-    uint64_t end = PAGING_TABLE_SPAN;
+    uint64_t end = VGA_TEXT_END;
     uint32_t i;
 
     /* The linker bounds include the GDT, IDT, handlers, data, and stack.
        VGA text RAM is memory mapped; the PIC and CRTC use I/O ports. */
-    if ((uint32_t)kernel_start != 0x10000u ||
+    if ((uint32_t)kernel_start != BOOT_KERNEL_BASE ||
         (uint32_t)kernel_end <= (uint32_t)kernel_start) {
         kernel_panic("Paging", "invalid kernel bounds");
     }
     if (end < (uint32_t)kernel_end) {
         end = (uint32_t)kernel_end;
-    }
-    if (end < VGA_TEXT_END) {
-        end = VGA_TEXT_END;
     }
 
     /* Include any earlier bootstrap allocations. All paging structures are
@@ -113,9 +111,8 @@ void paging_prepare(void)
     paging_directory_physical = (uint32_t)directory;
 
     /* All paging structures are reserved in .bss before preparation begins. */
-    /* Round upward to a whole table span. The cast keeps the complement
-       64-bit, preserving a possible exclusive physical end at 4 GiB. */
-    end = (required_end() + PAGING_TABLE_SPAN - 1u) & ~((uint64_t)PAGING_TABLE_SPAN - 1u);
+    /* Round to pages so the adjacent boot module has no identity alias. */
+    end = (required_end() + PAGE_SIZE - 1u) & ~((uint64_t)PAGE_SIZE - 1u);
     if (end >= KERNEL_VIRTUAL_END) {
         kernel_panic("Paging", "bootstrap mappings leave no kernel virtual arena");
     }

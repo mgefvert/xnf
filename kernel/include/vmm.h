@@ -19,6 +19,10 @@ bool vmm_is_initialized(void);
    initialization, or exhaustion return NULL without changing ownership. */
 void *vmm_alloc_pages(uint32_t page_count);
 
+/* Adopt contiguous, exclusively owned PMM frames above the identity map.
+   Map them read-only with contents intact. Failure retains caller ownership. */
+const void *vmm_adopt_pages(uint32_t physical_base, uint32_t page_count);
+
 /* Only an original live allocation base is accepted. NULL, interior/unaligned
    pointers, permanent mappings, and double frees return false. Do not free
    backing frames through PMM or alter their mappings behind the VMM. */
